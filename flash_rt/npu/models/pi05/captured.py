@@ -2,6 +2,7 @@
 from typing import Optional
 import torch
 import torch.nn.functional as F
+from flash_rt.npu.core.linear import linear
 from flash_rt.npu.models.pi05 import pipeline as npu_pl
 from flash_rt.npu.models.pi05 import fast as npu_fast
 
@@ -18,7 +19,9 @@ class _CapturedRunner:
                  num_steps: int, conds, wfast=None, styles=None, wfe=None,
                  norm_stats=None, decoder_rope=None, ada_kernel=None, encoder_rope=None,
                  euler_kernel=None, cache_only=False, defer_residual=False,
-                 paged_attention=False, image_patches=None, decoder_int8=None):
+                 paged_attention=False, image_patches=None, decoder_int8=None,
+                 full_attention=npu_fast.attention_flash, mean_std_actions=False,
+                 clip_quantile_actions=True):
         self.num_steps = num_steps
         self.decoder_rope = decoder_rope
         self.encoder_rope = encoder_rope
@@ -28,6 +31,7 @@ class _CapturedRunner:
         self.defer_residual = defer_residual
         self.ada_kernel = ada_kernel
         self.decoder_int8 = decoder_int8
+        self.full_attention = full_attention
         self.chunk = chunk
         self.num_views = num_views
         self.lang_len = lang_len
@@ -65,17 +69,19 @@ class _CapturedRunner:
         self.z = torch.zeros(num_views * npu_pl.VIS_TOKENS_PER_VIEW, npu_pl.VIS_D,
                              dtype=torch.bfloat16,
                              device="npu")
-        self.imgs = torch.empty(num_views, 3, npu_pl.IMG_HW, npu_pl.IMG_HW,
+        self.imgs = torch.zeros(num_views, 3, npu_pl.IMG_HW, npu_pl.IMG_HW,
                                 dtype=torch.bfloat16, device="npu")
-        self.lang = torch.empty(lang_len, npu_pl.ENC_D, dtype=torch.bfloat16,
+        self.lang = torch.zeros(lang_len, npu_pl.ENC_D, dtype=torch.bfloat16,
                                 device="npu")
-        self.noise = torch.empty(chunk, npu_pl.ACTION_DIM, dtype=torch.float32,
+        self.noise = torch.zeros(chunk, npu_pl.ACTION_DIM, dtype=torch.float32,
                                  device="npu")
         self.out = torch.empty(chunk, npu_pl.ACTION_DIM, dtype=torch.float32,
                                device="npu")
         self._graph = None
         self.native = None
         self.norm_stats = norm_stats
+        self.mean_std_actions = mean_std_actions
+        self.clip_quantile_actions = clip_quantile_actions
         if norm_stats is not None:
             import numpy as np
             from flash_rt.npu.core.acl_runtime import AclRuntime, PinnedBuffer
@@ -88,10 +94,15 @@ class _CapturedRunner:
             self.host_raw = PinnedBuffer(self.runtime, (chunk, npu_pl.ACTION_DIM), np.float32)
             self.host_robot = PinnedBuffer(self.runtime, (chunk, 7), np.float32)
             self.robot = torch.empty(chunk, 7, device="npu", dtype=torch.float32)
-            low = torch.tensor(norm_stats["actions"]["q01"][:7], device="npu", dtype=torch.float32)
-            high = torch.tensor(norm_stats["actions"]["q99"][:7], device="npu", dtype=torch.float32)
-            self.action_low = low
-            self.action_range = high - low + 1e-6
+            actions = norm_stats["actions"]
+            if mean_std_actions:
+                self.action_offset = torch.tensor(actions["mean"][:7], device="npu", dtype=torch.float32)
+                self.action_scale = torch.tensor(actions["std"][:7], device="npu", dtype=torch.float32)
+            else:
+                low = torch.tensor(actions["q01"][:7], device="npu", dtype=torch.float32)
+                high = torch.tensor(actions["q99"][:7], device="npu", dtype=torch.float32)
+                self.action_offset = low
+                self.action_scale = high - low + 1e-6
 
     # -- static prefix length used by the captured graph -----------------
     @property
@@ -106,12 +117,14 @@ class _CapturedRunner:
             else:
                 self.imgs.copy_((self.raw_images.permute(0, 3, 1, 2).float() / 127.5 - 1.0)
                                 .to(torch.bfloat16))
-        vis = npu_fast.vision_tower_opt(self.imgs, self.wb, self.z, patch_tokens)
+        vis = npu_fast.vision_tower_opt(self.imgs, self.wb, self.z, patch_tokens,
+                                        self.full_attention)
         pref = torch.cat([vis, self.lang], dim=0)
         if self.wfe is not None:
             cache = npu_fast.encoder_pass_opt(pref, self.wfe,
                                               self.cos_t, self.sin_t, self.encoder_rope,
-                                              cache_only=self.cache_only, defer_residual=self.defer_residual)
+                                              cache_only=self.cache_only, defer_residual=self.defer_residual,
+                                              full_attention=self.full_attention)
         else:
             cache = npu_pl.encoder_pass(pref, self.wb)
         x_t = self.noise
@@ -139,7 +152,8 @@ class _CapturedRunner:
                     act, self.kbufs, self.vbufs, self.wfast, attn[s], mlp[s],
                     top[s], plen, self.chunk, self.cos_t, self.sin_t,
                     rope_kernel=self.decoder_rope, ada_kernel=self.ada_kernel,
-                    attention_kernel=self.attention_kernel)
+                    attention_kernel=self.attention_kernel,
+                    full_attention=self.full_attention)
             else:
                 out = npu_pl._decoder_step(act, cache, self.conds[s], self.wb,
                                            plen, self.chunk)
@@ -152,13 +166,17 @@ class _CapturedRunner:
                                         self.wb["action_out_proj.bias"])
                 x_t = self.euler_kernel(x_t, v, 1.0 / self.num_steps)
             else:
-                v = F.linear(out, self.wb["action_out_proj.weight"],
-                             self.wb["action_out_proj.bias"])
-                x_t = x_t - (1.0 / self.num_steps) * v
+                v = linear(out, self.wb["action_out_proj.weight"],
+                           self.wb["action_out_proj.bias"])
+                x_t = x_t - (1.0 / self.num_steps) * v.float()
         self.out.copy_(x_t)
         if self.norm_stats is not None:
-            self.robot.copy_((self.out[:, :7].clamp(-1.0, 1.0) + 1.0) / 2.0
-                             * self.action_range + self.action_low)
+            action = self.out[:, :7]
+            if not self.mean_std_actions:
+                if self.clip_quantile_actions:
+                    action = action.clamp(-1.0, 1.0)
+                action = (action + 1.0) / 2.0
+            self.robot.copy_(action * self.action_scale + self.action_offset)
 
     def capture(self):
         from flash_rt.npu.core.npu_graph import NpuGraph

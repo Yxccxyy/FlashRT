@@ -17,6 +17,21 @@ def transposed_attention_enabled() -> bool:
     return os.environ.get("FLASHRT_NPU_TRANSPOSED_ATTENTION", "1") != "0"
 
 
+def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
+    """Ascend950DT BF16 bidirectional attention over contiguous K/V."""
+    import torch_npu
+
+    if scale is None:
+        scale = (q.shape[-1] // nh) ** -0.5
+    out, _ = torch_npu.npu_fused_infer_attention_score_v2(
+        q.reshape(-1, q.shape[-2], q.shape[-1]),
+        k.reshape(-1, k.shape[-2], k.shape[-1]),
+        v.reshape(-1, v.shape[-2], v.shape[-1]),
+        num_query_heads=nh, num_key_value_heads=nkv, softmax_scale=scale,
+        input_layout="BSH", sparse_mode=0)
+    return out.reshape(q.shape)
+
+
 @dataclass(frozen=True)
 class PagedDecoderAttention:
     table: torch.Tensor

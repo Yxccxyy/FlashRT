@@ -12,6 +12,23 @@ def test_fixed_prompt_mode_is_not_silently_ignored():
         Pi05TorchFrontendNpu("missing-checkpoint", state_prompt_mode="fixed")
 
 
+def test_950dt_bf16_loads_checkpoint_without_910b_kernels(monkeypatch, tmp_path):
+    from flash_rt.npu.core import device
+    from flash_rt.npu.core import native_kernels
+
+    monkeypatch.setattr(device, "ensure_npu", lambda: None)
+    monkeypatch.setattr(device, "device_name", lambda _: "Ascend950DT_9582")
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(current_device=lambda: 0),
+                        raising=False)
+    monkeypatch.setattr(native_kernels, "DecoderRope",
+                        lambda: pytest.fail("950DT attempted to load the 910B4 dispatch library"))
+
+    with pytest.raises(FileNotFoundError, match="model.safetensors"):
+        Pi05TorchFrontendNpu(tmp_path)
+    with pytest.raises(NotImplementedError, match="supports BF16 only"):
+        Pi05TorchFrontendNpu(tmp_path, use_int8=True)
+
+
 def test_compiled_architecture_must_match_current_device(monkeypatch):
     """The check moved out of this frontend and into the loader that every
     shared object goes through, so it now covers all four rather than one."""

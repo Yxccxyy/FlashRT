@@ -113,9 +113,10 @@ class _FakeLibrary:
             raise AttributeError(name)
 
 
-def test_a_matching_library_verifies():
+def test_a_matching_library_verifies(monkeypatch):
     from flash_rt.npu.core import abi
 
+    monkeypatch.setattr(abi, "_running_soc", lambda: abi.SOC_VERSION)
     assert abi.verify(_FakeLibrary(abi.ABI_VERSION, abi.SOC_VERSION),
                       "dispatch") == abi.SOC_VERSION
 
@@ -234,14 +235,14 @@ def test_load_model_rejects_an_unknown_precision():
         load_model("unused", hardware="npu", precision="int4")
 
 
-def test_fp8_is_refused_on_a_part_that_has_no_fp8(monkeypatch):
+def test_fp8_is_refused_by_the_ascend_backend():
     """The frontend used to warn and run BF16, which is the failure this
     parameter exists to prevent: a tier that was asked for, not delivered, and
     not reported. It is refused before any backend import, so it fails the same
     way on a machine with no Ascend runtime installed."""
     from flash_rt.api import load_model
 
-    with pytest.raises(ValueError, match="no FP8 tensor hardware"):
+    with pytest.raises(ValueError, match="does not implement precision='fp8'"):
         load_model("unused", hardware="npu", precision="fp8")
 
 

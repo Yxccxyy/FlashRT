@@ -447,9 +447,9 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
             slots. For a working demo pick one of ``"gr1"``,
             ``"robocasa_panda_omron"``, or ``"behavior_r1_pro"``. Any other
             tag prints a warning and emits noise-like actions.
-        action_horizon: GROOT only. Number of action steps to generate per
-            inference (default = ``ACTION_HORIZON_MAX`` = 50). Set to a
-            smaller value (e.g. 16 for LIBERO) to reduce DiT compute.
+        action_horizon: Number of action steps per inference. Defaults to
+            50 for GROOT and 10 for Ascend Pi0.5. Match the checkpoint's
+            action horizon when comparing policies.
         use_fp4: Pi0.5 torch and JAX on Thor. If True, enable NVFP4
             quantization on the selected encoder FFN layers (Gate+Up + Down
             GEMMs). Requires SM100+ GPU (Thor SM110) and the flash_rt_fp4
@@ -945,8 +945,8 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
             "use_fp8 / use_fp4 / use_fp16. Pass precision='auto'.")
     if arch == "npu" and precision == "fp8":
         raise ValueError(
-            "Ascend 910/A2 parts have no FP8 tensor hardware, so "
-            "precision='fp8' cannot be served. Use 'bf16' or 'int8'.")
+            "FlashRT's Ascend backend does not implement precision='fp8'. "
+            "Use 'bf16', or 'int8' on a supported SoC.")
 
     # Refuse before the frontend import: a frontend that imports the
     # extension at module scope would otherwise fail as a bare
@@ -993,12 +993,8 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
                 "disabling use_fp8.", rdna_label)
     elif arch == "npu":
         # Ascend NPU backend runs on torch_npu ops (aclnn) plus this repo's own
-        # CCE kernels. No root CMake target and no PyTorch C++ extension is
-        # involved, but the standalone Ascend shared objects do have to be
-        # built first with scripts/npu/build.sh. 910/A2+ parts have no FP8
-        # tensor hardware, so the default use_fp8=True is coerced to the
-        # BF16 tier with a warning rather than silently executing a
-        # precision the part cannot honour.
+        # CCE kernels where the frontend needs them. No root CMake target
+        # or PyTorch C++ extension is involved.
         try:
             import torch_npu  # noqa: F401
         except ImportError as exc:
@@ -1013,8 +1009,7 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
         if use_fp8:
             use_fp8 = False
             logger.warning(
-                "Ascend NPU backend: FP8 is not available on 910/A2 parts "
-                "(no FP8 tensor hardware); falling back to the BF16 tier.")
+                "FlashRT's Ascend backend has no FP8 tier; disabling use_fp8.")
     else:
         from flash_rt import _extensions
         _extensions.require(config=config)
@@ -1337,6 +1332,8 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
         kwargs["action_dim"] = action_dim
     if "hardware" in sig.parameters:
         kwargs["hardware"] = arch
+    if arch == "npu" and config == "pi05" and action_horizon is not None:
+        kwargs["chunk_size"] = action_horizon
     if "use_fp8" in sig.parameters:
         kwargs["use_fp8"] = use_fp8
     if _rtx_nvfp4 and config == "pi05":

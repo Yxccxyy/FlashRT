@@ -15,7 +15,9 @@ Execution model (BF16 or real-data calibrated static encoder INT8):
 - ``infer`` only refills the static image/noise buffers, replays the
   graph and reads the actions back (unnormalised to robot space).
 
-The fp32 CPU weights are kept as ``self.wref`` so an eager fp32 CPU pass
+Ascend950DT uses the BF16 tensor path with CANN attention instead of
+the 910B4 shared objects. The fp32 CPU weights are kept as
+``self.wref`` so an eager fp32 CPU pass
 is available for cosine gating (``reference_actions``).
 
 ``state_prompt_mode="fixed"`` and the RL/batched surfaces are not ported
@@ -25,6 +27,7 @@ surfaces do.
 
 from __future__ import annotations
 
+import json
 import logging
 import pathlib
 from typing import Optional
@@ -62,13 +65,10 @@ class Pi05TorchFrontendNpu:
             raise ValueError("chunk_size and num_steps must be positive")
         from flash_rt.npu.core import device
         device.ensure_npu()
-        from flash_rt.npu.core.native_kernels import DecoderRope, GatedAdaRms
-        self._decoder_rope = DecoderRope()
-        self._ada_kernel = GatedAdaRms()
-        # Every shared object is checked for ABI and SoC as it loads, by
-        # flash_rt.npu.core.abi; constructing the kernels above has already
-        # done it for the dispatch unit, and the INT8 libraries check
-        # themselves when the island binds.
+        soc = device.device_name(torch.npu.current_device())
+        self._is_950dt = soc.split("_", 1)[0] == "Ascend950DT"
+        if self._is_950dt and use_int8:
+            raise NotImplementedError("Pi0.5 on Ascend950DT currently supports BF16 only")
         ckpt = pathlib.Path(checkpoint_dir)
         self.checkpoint_dir = ckpt
         if num_views not in (2, 3):
@@ -86,10 +86,22 @@ class Pi05TorchFrontendNpu:
         if cache_frames != 1:
             raise NotImplementedError("temporal K/V caching not ported yet")
 
-        from flash_rt.npu.core.native_kernels import EncoderRope, EulerUpdate, ImagePatches
-        self._encoder_rope = EncoderRope()
-        self._euler_kernel = EulerUpdate()
-        self._image_patches = ImagePatches()
+        if self._is_950dt:
+            from flash_rt.npu.models.pi05.attention import fused_infer_attention
+            self._decoder_rope = self._encoder_rope = None
+            self._euler_kernel = self._image_patches = None
+            self._ada_kernel = npu_fast.gated_ada_torch
+            self._full_attention = fused_infer_attention
+        else:
+            from flash_rt.npu.core.native_kernels import (
+                DecoderRope, EncoderRope, EulerUpdate, GatedAdaRms, ImagePatches,
+            )
+            self._decoder_rope = DecoderRope()
+            self._ada_kernel = GatedAdaRms()
+            self._encoder_rope = EncoderRope()
+            self._euler_kernel = EulerUpdate()
+            self._image_patches = ImagePatches()
+            self._full_attention = npu_fast.attention_flash
 
         # weights: fp32 CPU reference kept for gating; BF16/NPU for serving
         self.wref = npu_pl.load_weights_fp32(ckpt / "model.safetensors")
@@ -123,6 +135,17 @@ class Pi05TorchFrontendNpu:
         # observation normalisation stats (openpi assets or lerobot meta)
         self.norm_stats = load_norm_stats(
             pi05_candidates(ckpt), checkpoint_dir=ckpt, strict=True)
+        self._mean_std_actions = False
+        if self._is_950dt and (ckpt / "policy_postprocessor.json").is_file():
+            processor = json.loads((ckpt / "policy_postprocessor.json").read_text())
+            for step in processor["steps"]:
+                if step.get("registry_name") != "unnormalizer_processor":
+                    continue
+                mode = step["config"]["norm_map"]["ACTION"]
+                if mode not in ("MEAN_STD", "QUANTILES"):
+                    raise ValueError(f"Unsupported Pi0.5 action normalization: {mode}")
+                self._mean_std_actions = mode == "MEAN_STD"
+                break
 
         # prompt-length → captured runner cache
         self._runners = {}
@@ -189,7 +212,11 @@ class Pi05TorchFrontendNpu:
                                      norm_stats=self.norm_stats if self._native_io else None,
                                      decoder_rope=self._decoder_rope, ada_kernel=self._ada_kernel,
                                      encoder_rope=self._encoder_rope, euler_kernel=self._euler_kernel,
-                                     cache_only=True, defer_residual=True, paged_attention=True,
+                                     cache_only=True, defer_residual=True,
+                                     paged_attention=not self._is_950dt,
+                                     full_attention=self._full_attention,
+                                     mean_std_actions=self._mean_std_actions,
+                                     clip_quantile_actions=not self._is_950dt,
                                      image_patches=self._image_patches,
                                      decoder_int8=self.decoder_int8)
             self._runners[lang_len] = runner

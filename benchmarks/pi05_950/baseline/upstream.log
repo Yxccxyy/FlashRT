@@ -1,0 +1,26 @@
+/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/__init__.py
+Traceback (most recent call last):
+  File "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/npu/core/native_kernels.py", line 13, in __init__
+    self.library = C.CDLL(str(path))
+                   ^^^^^^^^^^^^^^^^^
+  File "/home/ma-user/anaconda3/envs/PyTorch-2.10.0/lib/python3.11/ctypes/__init__.py", line 376, in __init__
+    self._handle = _dlopen(self._name, mode)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: /home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/npu/lib/libflashrt_npu.so: cannot open shared object file: No such file or directory
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  File "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/api.py", line 1470, in load_model
+    pipe = pipe_cls(checkpoint, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/npu/frontends/torch/pi05.py", line 66, in __init__
+    self._decoder_rope = DecoderRope()
+                         ^^^^^^^^^^^^^
+  File "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/npu/core/native_kernels.py", line 49, in __init__
+    super().__init__()
+  File "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/flash_rt/npu/core/native_kernels.py", line 15, in __init__
+    raise ImportError("Build the Ascend kernels with scripts/npu/build.sh before NPU graph construction") from exc
+ImportError: Build the Ascend kernels with scripts/npu/build.sh before NPU graph construction
+[ERROR] 2026-12-04-09:51:24 (PID:3276644, Device:-1, RankID:-1) ERR99999 UNKNOWN applicaiton exception

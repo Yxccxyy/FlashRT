@@ -1,0 +1,59 @@
+# π0.5 在昇腾 950DT 上的第一步基线
+
+2026-12-04，单卡 7，B=1，BF16，双相机，10 轮去噪，输出 50×7。PyTorch 2.10.0、torch-npu 2.10.0.post7、CANN 9.2.2。启动前 7 号卡无运行进程，整机有其他负载。
+
+**对照版本**为上游 `33be2af6` 加[既有 950DT 兼容补丁快照](baseline/compat.patch.gz)。原版启动时找不到 910B4 专用库，[错误记录](baseline/upstream.log)和[硬件检查](../../flash_rt/npu/core/abi.py#L31)说明了适配原因。兼容路径使用 CANN Attention 和已有张量操作，传递 50 步预测长度，按权重配置还原动作。未新增分词器常驻、图预热、长度合并或融合算子。以下数据均在本目录代码上重新测量。
+
+## 后续优化用哪组数字对照
+
+以**连续观测第二遍的 154.77 ms** 对照框架优化，以**图回放 33.16 ms** 对照算子优化。第一次遇到新长度时的等待单列。P95 表示约 95% 的调用在该时间内完成。
+
+| 输入场景 | 次数 | predict 中位数 | predict P95 | 最慢一次 | 图回放中位数 | 新捕图 | 加载分词器 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 按时间顺序回放 214 帧，首次遍历 | 214 | 152.60 ms | 178.00 ms | 1756.92 ms | 33.16 ms | 5 | 214 |
+| 同样的 214 帧再遍历一次，图已就绪 | 214 | 154.77 ms | 161.37 ms | 168.64 ms | 33.16 ms | 0 | 214 |
+| 切回第 0 帧后连续使用相同输入 | 100 | 33.44 ms | 33.58 ms | 158.32 ms | 33.11 ms | 0 | 1 |
+
+- **分词。** 第二遍累计耗时 33.00 秒，其中整个分词调用占 25.58 秒，约 77.5%。单次分词中位数 120.05 ms，其中加载函数本身中位数 75.59 ms。两者嵌套。固定输入只有切回第 0 帧时重新分词，之后 99 次直接跳过。
+- **图复用。** 当前代码已经按精确文本长度复用图。首次遍历遇到 152–156 共五种长度，捕图合计 3.92 秒。首次请求 1756.92 ms，其中捕图 1418.00 ms。模型加载另耗时 15.61 秒。后续考察预热时应同时记录启动成本和首次未命中延迟。
+- **计时范围。** 同步调用 `model.predict`，包括提示词处理、必要的捕图、数据传输、执行和返回动作。输入为预解码的 224×224 RGB 双视图、已归一化状态和指令。未计仿真、渲染、解码、网络或排队。使用 LIBERO 录制轨迹，未测闭环任务成功率、RLinf 或多请求吞吐。
+
+[逐请求记录](baseline/requests.csv) · [汇总与环境](baseline/summary.json) · [测试脚本](measure.py)
+
+## 算子融合的对照
+
+计时结束后单独采集第 23 帧（从 0 编号，154 个文本位置）的一次回放。共 6355 个计算内核，累计 32.91 ms。矩阵乘占 44.09%，类型转换占 12.73%，Attention 占 12.04%。
+
+| 待优化的操作序列 | 每次推理匹配组数 | 累计耗时 | 占内核时间 |
+|---|---:|---:|---:|
+| 门控残差与 AdaRMSNorm，含边界归一化 | 370 | 7.54 ms | 22.92% |
+| QKV 切分、类型转换和 Q/K RoPE | 180 | 3.91 ms | 11.89% |
+
+两组覆盖 11.45 ms，其中包含必要计算，实际可节省时间需实现后测量。第二组未计独立 KV 复制。按操作序列统计与按内核类别统计有重叠。Profiler 提示停止时仍在记录，已核对导出的层数对应组数、累计耗时以及采集前后的输出。此处仅用于热点定位。
+
+[算子汇总](baseline/operators.csv) · [原始内核明细](baseline/kernel_details.csv.gz) · [匹配规则](summarize_trace.py)
+
+## 数值对照
+
+两遍使用相同的逐帧噪声序列。214 帧的 token ID 和动作逐元素一致，动作最大绝对差为 0。所有计时调用均返回有限的 50×7 动作。已保存[逐帧 token](baseline/tokens.json)、[逐帧动作](baseline/actions.npy)和[第 23 帧独立噪声下的 50×32 原始输出](baseline/raw_reference.npy)。接口及参考数学测试共 43 项通过。
+
+另以相同的 token、图像和固定噪声，对照 FlashRT 的 CPU FP32 参考实现。第 23 帧的归一化原始输出余弦相似度为 0.9999964，最大绝对差为 0.006484。仅核对一个样本。[数值明细](baseline/parity.json) · [核对脚本](verify.py)
+
+## 复测
+
+在仓库根目录使用相同的 PyTorch 和 CANN 环境。数据取自 physical-intelligence/libero 的 episode 0，当前工作区已备好。权重为 lerobot/pi05_libero_finetuned_v044。换卡前确认目标卡空闲，每次选择新的输出目录。若从干净上游提交重建对照，先解压并应用兼容补丁，当前工作区已经包含这些变更。
+
+```bash
+export ASCEND_RT_VISIBLE_DEVICES=7
+export PYTHONPATH="$PWD:${PYTHONPATH:-}" ARROW_USER_SIMD_LEVEL=NONE
+D="$PWD/benchmarks/pi05_950"
+export TMPDIR="$D/runtime/tmp" ASCEND_CACHE_PATH="$D/runtime/cache"
+export XDG_CACHE_HOME="$D/runtime/cache" ASCEND_PROCESS_LOG_PATH="$D/runtime/log"
+mkdir -p "$TMPDIR"
+OUT="$D/runtime/run-$(date +%Y%m%d-%H%M%S)"
+python "$D/measure.py" --data "$D/runtime/data" --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
+    --out "$OUT" --profile "$OUT/trace"
+python "$D/summarize_trace.py" --profile "$OUT/trace" --out "$OUT"
+python "$D/verify.py" --data "$D/runtime/data" --out "$OUT"
+python -m pytest -q tests/test_npu_contracts.py tests/test_npu_frontend_contract.py tests/test_npu_pi05_reference_math.py
+```

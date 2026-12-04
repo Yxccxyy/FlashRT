@@ -8,7 +8,6 @@ an independent full-model reference on real observations.
 
 from __future__ import annotations
 
-import math
 import os
 
 import torch
@@ -282,12 +281,14 @@ def make_encoder_opt_weights(wb: dict) -> dict:
 
 
 def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kernel=None,
-                     cache_only=False, defer_residual=False):
+                     cache_only=False, defer_residual=False, full_attention=None):
     """Encoder with fused norm ops and table-based rope: ``npu_rms_norm``
     for the pre-attention norm and ``npu_add_rms_norm`` for the
     post-attention residual+norm. Static INT8 groups share input quantization
     while keeping separate GEMMs. Same cache contract as pipeline.encoder_pass."""
     import torch_npu
+    if full_attention is None:
+        full_attention = attention_flash
     S = prefix_emb.shape[0]
     x = prefix_emb
     cache = []
@@ -318,7 +319,7 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
         if f"{p}.attention.quantized" in wf:
             o = wf[f"{p}.attention.quantized"](q_rot, k_rot, v)
         else:
-            o = attention_flash(q_rot, k_rot, v, ENC_NH, ENC_NKV)
+            o = full_attention(q_rot, k_rot, v, ENC_NH, ENC_NKV)
             o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
         if f"{p}.mlp.native" in wf:
             d, x = wf[f"{p}.mlp.native"](x, o, wf[f"{p}.gamma_f"])
@@ -369,6 +370,14 @@ def _ada_opt(x: torch.Tensor, style: tuple) -> tuple:
     xn = torch_npu.npu_rms_norm(xb, gamma_b, EPS)[0]
     y = (xn.to(torch.float32) + shift_f).to(xb.dtype)
     return y, gate_b
+
+
+def gated_ada_torch(residual, branch, gate, gamma, shift):
+    """Keep the decoder residual in FP32 with the 910B BF16 rounding points."""
+    if branch is not None:
+        residual = residual + (branch * gate).float()
+    normalized, _ = _ada_opt(residual, (gamma, shift, gate))
+    return normalized, residual
 
 
 def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
@@ -453,12 +462,14 @@ def fill_kv_prefix(enc_cache, kbufs, vbufs, prefix_len: int, cache=None,
 def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
                             style_top, prefix_len: int, chunk: int,
                             cos_t=None, sin_t=None, rope_kernel=None, ada_kernel=None,
-                            attention_kernel=None):
+                            attention_kernel=None, full_attention=None):
     """decoder_step_fast without per-step K/V ``cat``: suffix rows are
     written in place into the preallocated buffers and one cross-attention
     runs over rows ``[0, prefix_len + chunk)``. Values are identical to the
     cat form (same rows, same order), so the numerics are unchanged."""
     dev = x_t.device
+    if full_attention is None:
+        full_attention = attention_flash
     use_tbl = cos_t is not None and sin_t is not None
     x = x_t
     pending = pending_gate = None
@@ -492,7 +503,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
         if attention_kernel is not None:
             o = attention_kernel(q_rot, kbufs[i], vbufs[i])
         else:
-            o = attention_flash(q_rot, kbufs[i][:total], vbufs[i][:total],
+            o = full_attention(q_rot, kbufs[i][:total], vbufs[i][:total],
                                 DEC_NH, DEC_NKV)
         o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
         if ada_kernel is not None:
@@ -541,22 +552,26 @@ def rope_fast(x: torch.Tensor, cos_t: torch.Tensor, sin_t: torch.Tensor,
     return torch_npu.npu_rotary_mul(xr, c.unsqueeze(0), s.unsqueeze(0)).reshape(x.shape).to(x.dtype)
 
 
-def attention_flash(q, k, v, nh: int, nkv: int) -> torch.Tensor:
+def attention_flash(q, k, v, nh: int, nkv: int, scale=None) -> torch.Tensor:
     """Full (non-causal) attention via ``npu_prompt_flash_attention`` — one
     capturable aclnn node replacing the manual bmm/softmax chain. ``q`` is
     (Sq, nh*hd), ``k``/``v`` are (Skv, nkv*hd). Scale is 1/sqrt(hd)."""
     import torch_npu
-    hd = q.shape[-1] // nh
+    if scale is None:
+        scale = (q.shape[-1] // nh) ** -0.5
     out = torch_npu.npu_prompt_flash_attention(
-        q.unsqueeze(0), k.unsqueeze(0), v.unsqueeze(0),
+        q.reshape(-1, q.shape[-2], q.shape[-1]),
+        k.reshape(-1, k.shape[-2], k.shape[-1]),
+        v.reshape(-1, v.shape[-2], v.shape[-1]),
         num_heads=nh, num_key_value_heads=nkv,
-        scale_value=1.0 / math.sqrt(hd),
+        scale_value=scale,
         pre_tokens=2147483647, next_tokens=2147483647,
         input_layout="BSH", sparse_mode=0)
     return out.reshape(q.shape)
 
 
-def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_tokens=None):
+def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_tokens=None,
+                     full_attention=attention_flash):
     """SigLIP vision tower with fused LayerNorms.
 
     ``npu_layer_norm_eval`` (the natural fit) is an aclop operator and cannot
@@ -599,11 +614,9 @@ def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_t
                      w[f"{vp}.encoder.layers.{i}.self_attn.k_proj.bias"])
         v = linear(xn, w[f"{vp}.encoder.layers.{i}.self_attn.v_proj.weight"],
                      w[f"{vp}.encoder.layers.{i}.self_attn.v_proj.bias"])
-        o = torch_npu.npu_prompt_flash_attention(
+        o = full_attention(
             q.to(torch.bfloat16), k.to(torch.bfloat16), v.to(torch.bfloat16),
-            num_heads=16, num_key_value_heads=16, scale_value=72 ** -0.5,
-            input_layout="BSH", pre_tokens=2147483647, next_tokens=2147483647,
-            sparse_mode=0).to(q.dtype)
+            VIS_NH, VIS_NH, scale=VIS_HD ** -0.5).to(q.dtype)
         o = linear(o, w[f"{vp}.encoder.layers.{i}.self_attn.out_proj.weight"],
                      w[f"{vp}.encoder.layers.{i}.self_attn.out_proj.bias"])
         x = x + o
