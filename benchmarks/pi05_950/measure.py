@@ -58,6 +58,10 @@ meta = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=Tr
             torch=torch.__version__, torch_npu=torch_npu.__version__, cann=os.getenv("ASCEND_HOME_PATH"),
             checkpoint=str(args.checkpoint), data_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
             episode=episode, load_ms=load_ms, seed=17, batch=1, steps=10, horizon=50, precision="bf16")
+meta["gated_ada"] = getattr(pipe._ada_kernel, "__name__", type(pipe._ada_kernel).__name__)
+if hasattr(pipe._ada_kernel, "library"):
+    library = Path(pipe._ada_kernel.library._name)
+    meta["gated_ada_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
 print(meta, flush=True)
 current = {}
 def monitor(obj, attr, key):

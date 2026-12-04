@@ -1,0 +1,82 @@
+{
+  "card": "2",
+  "library": "base.so",
+  "cases": [
+    {
+      "rows": 50,
+      "gated": true,
+      "trials": 128,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0,
+      "torch_us": {
+        "p10": 16.751250810921192,
+        "p50": 16.788828186690807,
+        "p90": 16.83642342686653
+      },
+      "fused_us": {
+        "p10": 1.8585562473163009,
+        "p50": 1.9416874856688082,
+        "p90": 2.06671713385731
+      }
+    },
+    {
+      "rows": 50,
+      "gated": false,
+      "trials": 128,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0,
+      "torch_us": {
+        "p10": 11.699004843831062,
+        "p50": 11.725031305104494,
+        "p90": 11.764435563236475
+      },
+      "fused_us": {
+        "p10": 1.898335909936577,
+        "p50": 1.9196875509805977,
+        "p90": 1.9781234906986356
+      }
+    },
+    {
+      "rows": 1,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 1,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 65,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 65,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 100,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 100,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    }
+  ]
+}

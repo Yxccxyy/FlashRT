@@ -9,7 +9,28 @@ This page is Pi0.5. The build section below is shared by every model on this
 backend; for GR00T N1.7 see
 [deployment_npu_groot_n17.md](deployment_npu_groot_n17.md).
 
-## Build and run
+## Ascend 950DT BF16
+
+The optional Pi0.5 gated AdaRMS kernel targets Ascend950DT and was tested on
+the 9582 SKU with CANN 9.2.2, PyTorch 2.10.0 and torch-npu 2.10.0.post7.
+Activate that environment and run these commands from the repository root.
+
+```bash
+bash scripts/npu/build_950.sh
+export FLASHRT_NPU_GATED_ADA=1
+```
+
+Set the switch before loading the model. The default value `0` selects the
+Torch implementation. Value `1` loads `flash_rt/npu/lib/libflashrt_npu_950.so`,
+checks its ABI and target, and captures the fused kernel in the NPU graph.
+To use a separate build directory, set `FLASHRT_NPU_BUILD_DIR` when building
+and point `FLASHRT_NPU_LIBRARY_950` at the resulting file when running.
+Reload the model to change the captured implementation.
+
+See the [950DT benchmark](../benchmarks/pi05_950/gated_ada/README.md)
+for the LIBERO configuration and parity checks.
+
+## Ascend 910B4 build and run
 
 Activate the matching PyTorch environment and source the CANN toolkit's
 `set_env.sh`, then build the native kernels:

@@ -15,8 +15,9 @@ Execution model (BF16 or real-data calibrated static encoder INT8):
 - ``infer`` only refills the static image/noise buffers, replays the
   graph and reads the actions back (unnormalised to robot space).
 
-Ascend950DT uses the BF16 tensor path with CANN attention instead of
-the 910B4 shared objects. The fp32 CPU weights are kept as
+Ascend950DT uses BF16 with CANN attention. Set FLASHRT_NPU_GATED_ADA=1
+before loading the model to capture the native 950DT gated AdaRMS kernel.
+The fp32 CPU weights are kept as
 ``self.wref`` so an eager fp32 CPU pass
 is available for cosine gating (``reference_actions``).
 
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import pathlib
 from functools import cached_property
 from typing import Optional
@@ -64,10 +66,10 @@ class Pi05TorchFrontendNpu:
             raise NotImplementedError("NPU inference requires the complete vision tower")
         if int(chunk_size) <= 0 or int(num_steps) <= 0:
             raise ValueError("chunk_size and num_steps must be positive")
-        from flash_rt.npu.core import device
+        from flash_rt.npu.core import abi, device
         device.ensure_npu()
         soc = device.device_name(torch.npu.current_device())
-        self._is_950dt = soc.split("_", 1)[0] == "Ascend950DT"
+        self._is_950dt = soc.split("_", 1)[0] == abi.SOC_950DT
         if self._is_950dt and use_int8:
             raise NotImplementedError("Pi0.5 on Ascend950DT currently supports BF16 only")
         ckpt = pathlib.Path(checkpoint_dir)
@@ -91,7 +93,14 @@ class Pi05TorchFrontendNpu:
             from flash_rt.npu.models.pi05.attention import fused_infer_attention
             self._decoder_rope = self._encoder_rope = None
             self._euler_kernel = self._image_patches = None
-            self._ada_kernel = npu_fast.gated_ada_torch
+            gated_ada = os.environ.get("FLASHRT_NPU_GATED_ADA", "0")
+            if gated_ada == "1":
+                from flash_rt.npu.core.native_kernels import GatedAdaRms950
+                self._ada_kernel = GatedAdaRms950()
+            elif gated_ada == "0":
+                self._ada_kernel = npu_fast.gated_ada_torch
+            else:
+                raise ValueError("FLASHRT_NPU_GATED_ADA must be 0 or 1")
             self._full_attention = fused_infer_attention
         else:
             from flash_rt.npu.core.native_kernels import (

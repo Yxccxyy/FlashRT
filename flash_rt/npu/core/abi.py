@@ -1,12 +1,7 @@
 """Identity checks for the Ascend shared objects.
 
-The backend ships one separately loaded shared object per translation unit —
-four for Pi0.5 (the vector dispatch unit, the gate/up cube unit, the decoder
-GEMM and the decode attention) and three for the GR00T N1.7 action head and
-image path, each group built only when that model is selected. They are
-separate because the kernel headers define a per-translation-unit tiling symbol
-and a cube-only unit cannot share a file scope with a mixed one, and each
-honours its own environment override so a developer can swap one out.
+Each loader declares the SoC its kernels support. The 910B4 and 950DT
+dispatch libraries share the identity ABI and have separate build targets.
 
 Nothing else stops a process from mixing a freshly built library with a stale
 one, or with one compiled for a different part. Both failures are silent: the
@@ -26,9 +21,9 @@ import ctypes as C
 # what has shipped, not how many times an unreleased signature was edited.
 ABI_VERSION = 1
 
-# The only part these kernels are validated for. The host tiling names it and
-# several kernels divide work by its twenty cube cores.
+# Existing libraries target 910B4. Each additional target opts in explicitly.
 SOC_VERSION = "Ascend910B4"
+SOC_950DT = "Ascend950DT"
 
 
 def _read(library, name, restype):
@@ -37,30 +32,28 @@ def _read(library, name, restype):
     except AttributeError as exc:
         raise ImportError(
             f"the Ascend library at {getattr(library, '_name', '?')} does not export "
-            f"{name}; rebuild every library with scripts/npu/build.sh") from exc
+            f"{name}; rebuild the library for the target SoC") from exc
     symbol.restype = restype
     symbol.argtypes = []
     return symbol()
 
 
-def verify(library, role: str) -> str:
-    """Check one loaded shared object and return the SoC it was built for.
-
-    ``role`` names the library in the error, because the whole point of the
-    check is to say *which* of the four is out of step.
-    """
+def verify(library, role: str, *, expected_soc: str = SOC_VERSION) -> str:
+    """Check one loaded shared object and return the SoC it was built for."""
     abi = _read(library, "flashrt_npu_abi_version", C.c_int)
     if abi != ABI_VERSION:
         raise ImportError(
             f"the Ascend {role} library is ABI {abi}, this build of FlashRT "
-            f"expects {ABI_VERSION}; rebuild every library with "
-            f"scripts/npu/build.sh (a partial rebuild is what this catches)")
+            f"expects {ABI_VERSION}; rebuild the library for {expected_soc}")
     compiled = _read(library, "flashrt_npu_soc_version", C.c_char_p).decode()
-    if compiled != SOC_VERSION:
+    if compiled != expected_soc:
         raise ImportError(
             f"the Ascend {role} library targets {compiled}, but these kernels "
-            f"are validated for {SOC_VERSION} only")
+            f"are validated for {expected_soc} only")
     running = _running_soc()
+    # The driver reports the 950DT SKU as e.g. Ascend950DT_9582.
+    if running and expected_soc == SOC_950DT:
+        running = running.split("_", 1)[0]
     if running is not None and compiled != running:
         raise RuntimeError(
             f"the Ascend {role} library targets {compiled}, but the current "

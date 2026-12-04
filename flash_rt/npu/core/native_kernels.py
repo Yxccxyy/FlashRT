@@ -4,17 +4,26 @@ import ctypes as C
 import os
 from pathlib import Path
 
+from flash_rt.npu.core import abi
+
 
 class _NativeLibrary:
+    soc = abi.SOC_VERSION
+    filename = "libflashrt_npu.so"
+    override = "FLASHRT_NPU_LIBRARY"
+    build_script = "scripts/npu/build.sh"
+
     def __init__(self):
-        library = os.environ.get("FLASHRT_NPU_LIBRARY")
-        path = Path(library) if library else Path(__file__).parents[1] / "lib" / "libflashrt_npu.so"
+        library = os.environ.get(self.override)
+        path = Path(library) if library else Path(__file__).parents[1] / "lib" / self.filename
         try:
             self.library = C.CDLL(str(path))
         except OSError as exc:
-            raise ImportError("Build the Ascend kernels with scripts/npu/build.sh before NPU graph construction") from exc
-        from flash_rt.npu.core import abi
-        abi.verify(self.library, "dispatch")
+            raise ImportError(
+                f"Cannot load {path} for {self.soc}: {exc}. "
+                f"Build with {self.build_script} or set {self.override}."
+            ) from exc
+        abi.verify(self.library, "dispatch", expected_soc=self.soc)
 
 
 class RowQuantizer(_NativeLibrary):
@@ -78,7 +87,13 @@ class GatedAdaRms(_NativeLibrary):
     """FP32 residual, BF16-rounded gated update, and shifted AdaRMS output."""
     def __init__(self):
         super().__init__()
-        self.launch = self.library.flashrt_npu_gated_ada
+        try:
+            self.launch = self.library.flashrt_npu_gated_ada
+        except AttributeError as exc:
+            raise ImportError(
+                f"{self.library._name} lacks flashrt_npu_gated_ada. "
+                f"Rebuild with {self.build_script}."
+            ) from exc
         self.launch.argtypes = [C.c_void_p] * 8 + [C.c_int] * 2
         self.launch.restype = C.c_int
 
@@ -104,6 +119,14 @@ class GatedAdaRms(_NativeLibrary):
         if code:
             raise RuntimeError(f"native gated AdaRMS rejected arguments: {code}")
         return norm, updated
+
+
+class GatedAdaRms950(GatedAdaRms):
+    """950DT implementation of the same gated AdaRMS tensor contract."""
+    soc = abi.SOC_950DT
+    filename = "libflashrt_npu_950.so"
+    override = "FLASHRT_NPU_LIBRARY_950"
+    build_script = "scripts/npu/build_950.sh"
 
 
 class GeluMulQuant(_NativeLibrary):

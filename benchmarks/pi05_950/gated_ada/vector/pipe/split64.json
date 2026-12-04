@@ -1,0 +1,82 @@
+{
+  "card": "2",
+  "library": "libflashrt_npu_950.so",
+  "cases": [
+    {
+      "rows": 50,
+      "gated": true,
+      "trials": 128,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0,
+      "torch_us": {
+        "p10": 16.574028320610523,
+        "p50": 16.603070311248302,
+        "p90": 16.636694595217705
+      },
+      "fused_us": {
+        "p10": 2.0001922035589814,
+        "p50": 2.0233280956745148,
+        "p90": 2.0962905371561646
+      }
+    },
+    {
+      "rows": 50,
+      "gated": false,
+      "trials": 128,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0,
+      "torch_us": {
+        "p10": 11.436599865555763,
+        "p50": 11.483250185847282,
+        "p90": 11.50554334744811
+      },
+      "fused_us": {
+        "p10": 1.9688921980559826,
+        "p50": 1.9969765562564135,
+        "p90": 2.069882908836007
+      }
+    },
+    {
+      "rows": 1,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 1,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 65,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 65,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 100,
+      "gated": true,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    },
+    {
+      "rows": 100,
+      "gated": false,
+      "trials": 4,
+      "norm_mismatches": 0,
+      "norm_max_abs": 0.0
+    }
+  ]
+}

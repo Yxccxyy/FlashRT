@@ -121,6 +121,32 @@ def test_a_matching_library_verifies(monkeypatch):
                       "dispatch") == abi.SOC_VERSION
 
 
+def test_950_gated_ada_checks_library_and_running_sku(monkeypatch):
+    from flash_rt.npu.core import abi, native_kernels
+
+    library = _FakeLibrary(abi.ABI_VERSION, "Ascend950DT")
+    library.flashrt_npu_gated_ada = _FakeSymbol(0)
+    monkeypatch.delenv("FLASHRT_NPU_LIBRARY_950", raising=False)
+    monkeypatch.setenv("FLASHRT_NPU_LIBRARY", "910-only.so")
+    monkeypatch.setattr(abi, "_running_soc", lambda: "Ascend950DT_9582")
+    paths = []
+
+    def load(path):
+        paths.append(path)
+        return library
+
+    monkeypatch.setattr(native_kernels.C, "CDLL", load)
+    assert native_kernels.GatedAdaRms950().launch is library.flashrt_npu_gated_ada
+    assert paths[-1].endswith("/lib/libflashrt_npu_950.so")
+    with pytest.raises(ImportError, match="Ascend910B4"):
+        native_kernels.GatedAdaRms()
+    assert paths[-1] == "910-only.so"
+
+    monkeypatch.setattr(abi, "_running_soc", lambda: "Ascend910B4")
+    with pytest.raises(RuntimeError, match="device is Ascend910B4"):
+        native_kernels.GatedAdaRms950()
+
+
 def test_a_stale_library_is_refused_by_abi():
     """The four shared objects are built and loaded separately, so a partial
     rebuild leaves one behind with the same symbol names and a different

@@ -121,11 +121,20 @@ def test_950dt_bf16_loads_checkpoint_without_910b_kernels(monkeypatch, tmp_path)
                         raising=False)
     monkeypatch.setattr(native_kernels, "DecoderRope",
                         lambda: pytest.fail("950DT attempted to load the 910B4 dispatch library"))
+    monkeypatch.delenv("FLASHRT_NPU_GATED_ADA", raising=False)
+    monkeypatch.setenv("FLASHRT_NPU_LIBRARY_950", str(tmp_path / "missing.so"))
 
     with pytest.raises(FileNotFoundError, match="model.safetensors"):
         Pi05TorchFrontendNpu(tmp_path)
     with pytest.raises(NotImplementedError, match="supports BF16 only"):
         Pi05TorchFrontendNpu(tmp_path, use_int8=True)
+
+    monkeypatch.setenv("FLASHRT_NPU_GATED_ADA", "1")
+    with pytest.raises(ImportError, match=r"missing.so.*build_950.sh"):
+        Pi05TorchFrontendNpu(tmp_path)
+    monkeypatch.setenv("FLASHRT_NPU_GATED_ADA", "invalid")
+    with pytest.raises(ValueError, match="FLASHRT_NPU_GATED_ADA"):
+        Pi05TorchFrontendNpu(tmp_path)
 
 
 def test_compiled_architecture_must_match_current_device(monkeypatch):

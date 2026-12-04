@@ -1,0 +1,22 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,MatMul/Addmm,1026,14.52064,54.354
+kernel,FusedInferAttentionScore,224,3.90124,14.603
+kernel,Cast,806,1.87006,7.0
+kernel,RoPE,396,1.54897,5.798
+kernel,Slice,540,1.34633,5.04
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb1ELb1EEEvPhS1_S1_S1_S1_S1_S1_i,360,1.00157,3.749
+kernel,GeGLU,180,0.78211,2.928
+kernel,GELU,44,0.53604,2.007
+kernel,AddLayerNorm,55,0.36794,1.377
+kernel,Mul,28,0.27267,1.021
+kernel,Add,74,0.2387,0.894
+kernel,RmsNorm,18,0.11606,0.434
+kernel,aclnnAddRmsNorm_AddRmsNorm_AddRmsNorm,17,0.11348,0.425
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb0ELb1EEEvPhS1_S1_S1_S1_S1_S1_i,10,0.03582,0.134
+kernel,aclnnSub_SubAiCore_Sub,10,0.02516,0.094
+kernel,aclnnInplaceCopy_TransposeAiCore_Transpose,3,0.02008,0.075
+kernel,aclnnDivs_RealDivAiCore_RealDiv,1,0.00668,0.025
+kernel,aclnnCat_ConcatD_ConcatD,1,0.0054,0.02
+kernel,aclnnInplaceCopy_TensorMoveAiCore_TensorMove,1,0.00361,0.014
+kernel,aclnnSubs_SubAiCore_Sub,1,0.00242,0.009
+baseline_sequence,QKV slices and RoPE,180,4.27016,15.984

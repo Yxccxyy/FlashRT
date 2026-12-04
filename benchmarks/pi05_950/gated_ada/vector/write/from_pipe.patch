@@ -1,0 +1,18 @@
+--- gated_ada_950.cpp
++++ gated_ada_950.cpp
+@@ -157 +157,2 @@
+-    const int firstRow = row;
++    DataCopy(scale[first], gammaGm[first], count);
++    DataCopy(bias[first], shiftGm[first], count);
+@@ -165,7 +165,0 @@
+-        if (row == firstRow) {
+-            // Only normalize needs the shared affine parameters. Let prepare
+-            // start when its row inputs arrive, while MTE2 fetches these once.
+-            DataCopy(scale[first], gammaGm[first], count);
+-            DataCopy(bias[first], shiftGm[first], count);
+-            SetFlag<HardEvent::MTE2_V>(EVENT_ID1);
+-        }
+@@ -181,3 +174,0 @@
+-        }
+-        if (row == firstRow) {
+-            WaitFlag<HardEvent::MTE2_V>(EVENT_ID1);

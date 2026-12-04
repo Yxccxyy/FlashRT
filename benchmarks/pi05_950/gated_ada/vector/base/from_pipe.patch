@@ -1,0 +1,65 @@
+--- gated_ada_950.cpp
++++ gated_ada_950.cpp
+@@ -18,3 +18,5 @@
+-__aicore__ inline void prepare(__ubuf__ float* x, __ubuf__ bfloat16_t* branch,
+-                              __ubuf__ bfloat16_t* gate, __ubuf__ float* updated,
+-                              __ubuf__ float* partial) {
++__aicore__ inline void compute(__ubuf__ float* x, __ubuf__ bfloat16_t* branch,
++                              __ubuf__ bfloat16_t* gate, __ubuf__ bfloat16_t* gamma,
++                              __ubuf__ float* shift, __ubuf__ bfloat16_t* norm,
++                              __ubuf__ float* updated, __ubuf__ float* partial,
++                              uint32_t first, uint16_t affineVectors) {
+@@ -25 +27 @@
+-        RegTensor<float> value, left, right, sum;
++        RegTensor<float> value, left, right, sum, inverse, scale, bias;
+@@ -56,12 +58 @@
+-    }
+-}
+-
+-__aicore__ inline void normalize(__ubuf__ float* x, __ubuf__ float* partial,
+-                                __ubuf__ bfloat16_t* gamma, __ubuf__ float* shift,
+-                                __ubuf__ bfloat16_t* norm, uint32_t first, uint16_t affineVectors) {
+-    using namespace AscendC::Reg;
+-    __VEC_SCOPE__ {
+-        MaskReg all = CreateMask<float, MaskPattern::ALL>();
+-        MaskReg one = CreateMask<float, MaskPattern::VL1>();
+-        RegTensor<float> value, sum, inverse, scale, bias;
+-        RegTensor<bfloat16_t> packed;
++        V::LocalMemBar<V::MemType::VEC_STORE, V::MemType::VEC_LOAD>();
+@@ -157 +148,2 @@
+-    const int firstRow = row;
++    DataCopy(scale[first], gammaGm[first], count);
++    DataCopy(bias[first], shiftGm[first], count);
+@@ -165,7 +156,0 @@
+-        if (row == firstRow) {
+-            // Only normalize needs the shared affine parameters. Let prepare
+-            // start when its row inputs arrive, while MTE2 fetches these once.
+-            DataCopy(scale[first], gammaGm[first], count);
+-            DataCopy(bias[first], shiftGm[first], count);
+-            SetFlag<HardEvent::MTE2_V>(EVENT_ID1);
+-        }
+@@ -173,3 +158,7 @@
+-        prepare<gated>((__ubuf__ float*)x.GetPhyAddr(), (__ubuf__ bfloat16_t*)b.GetPhyAddr(),
+-                       (__ubuf__ bfloat16_t*)g.GetPhyAddr(), (__ubuf__ float*)out.GetPhyAddr(),
+-                       (__ubuf__ float*)partial.GetPhyAddr());
++        compute<gated>((__ubuf__ float*)x.GetPhyAddr(), (__ubuf__ bfloat16_t*)b.GetPhyAddr(),
++                       (__ubuf__ bfloat16_t*)g.GetPhyAddr(), (__ubuf__ bfloat16_t*)scale.GetPhyAddr(),
++                       (__ubuf__ float*)bias.GetPhyAddr(), (__ubuf__ bfloat16_t*)y.GetPhyAddr(),
++                       (__ubuf__ float*)out.GetPhyAddr(), (__ubuf__ float*)partial.GetPhyAddr(),
++                       first, count / lanes);
++        SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
++        WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
+@@ -177,3 +165,0 @@
+-            // MTE3 can drain the FP32 residual while V finishes the RMS and affine.
+-            SetFlag<HardEvent::V_MTE3>(EVENT_ID1);
+-            WaitFlag<HardEvent::V_MTE3>(EVENT_ID1);
+@@ -182,9 +167,0 @@
+-        if (row == firstRow) {
+-            WaitFlag<HardEvent::MTE2_V>(EVENT_ID1);
+-        }
+-        // On arch35 the next vector function sees the UB stores from prepare.
+-        normalize((__ubuf__ float*)x.GetPhyAddr(), (__ubuf__ float*)partial.GetPhyAddr(),
+-                  (__ubuf__ bfloat16_t*)scale.GetPhyAddr(), (__ubuf__ float*)bias.GetPhyAddr(),
+-                  (__ubuf__ bfloat16_t*)y.GetPhyAddr(), first, count / lanes);
+-        SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
+-        WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);

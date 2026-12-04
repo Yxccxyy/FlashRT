@@ -4,7 +4,7 @@
 
 **对照版本**为上游 `33be2af6` 加[既有 950DT 兼容补丁快照](baseline/compat.patch.gz)。原版启动时找不到 910B4 专用库，[错误记录](baseline/upstream.log)和[硬件检查](../../flash_rt/npu/core/abi.py#L31)说明了适配原因。兼容路径使用 CANN Attention 和已有张量操作，传递 50 步预测长度，按权重配置还原动作。未新增分词器常驻、图预热、长度合并或融合算子。以下数据均在本目录代码上重新测量。
 
-后续实验见[分词器常驻的同卡对照](tokenizer/README.md)。
+后续实验见[分词器常驻](tokenizer/README.md)和[门控残差与 AdaRMSNorm 融合](gated_ada/README.md)。
 
 ## 后续优化用哪组数字对照
 
