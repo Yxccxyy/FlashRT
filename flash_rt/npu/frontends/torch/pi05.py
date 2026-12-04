@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import pathlib
+from functools import cached_property
 from typing import Optional
 
 import numpy as np
@@ -182,23 +183,45 @@ class Pi05TorchFrontendNpu:
         self._current_prompt_text = prompt_text
         self._current_state = None if state is None else np.asarray(state).copy()
 
-    def _tokenize(self, prompt_text: str, state) -> list:
+    # Keep processors local to the frontend. Only their vocabulary is reusable:
+    # even equal-length prompts can encode different robot states.
+    @cached_property
+    def _sentencepiece(self):
+        from flash_rt.utils.paligemma_tokenizer import load_paligemma_sentencepiece
+        return load_paligemma_sentencepiece()
+
+    @staticmethod
+    def _make_openpi_tokenizer(max_len):
         try:
             from openpi.models.tokenizer import PaligemmaTokenizer
-            max_len = 200 if state is not None else 48
-            t, m = PaligemmaTokenizer(max_len=max_len).tokenize(
-                prompt_text, state=state)
-            return [int(x) for x in t[: int(m.sum())]]
+            return PaligemmaTokenizer(max_len=max_len)
         except Exception:
-            from flash_rt.utils.paligemma_tokenizer import (
-                load_paligemma_sentencepiece)
-            sp = load_paligemma_sentencepiece()
-            if state is None:
-                # 108 is PaliGemma's '\n' prompt-end separator (openpi layout)
-                return [sp.bos_id()] + sp.Encode(prompt_text) + [108]
-            from flash_rt.core.utils.pi05_prompt import format_pi05_prompt
-            return sp.Encode(format_pi05_prompt(prompt_text, state),
-                             add_bos=True)
+            logger.debug("OpenPI tokenizer unavailable, using SentencePiece", exc_info=True)
+            return None
+
+    @cached_property
+    def _prompt_tokenizer(self):
+        return self._make_openpi_tokenizer(max_len=48)
+
+    @cached_property
+    def _state_tokenizer(self):
+        return self._make_openpi_tokenizer(max_len=200)
+
+    def _tokenize(self, prompt_text: str, state) -> list:
+        tokenizer = self._prompt_tokenizer if state is None else self._state_tokenizer
+        if tokenizer is not None:
+            try:
+                t, m = tokenizer.tokenize(prompt_text, state=state)
+                return [int(x) for x in t[: int(m.sum())]]
+            except Exception:
+                logger.debug("OpenPI encoding failed, using SentencePiece", exc_info=True)
+
+        sp = self._sentencepiece
+        if state is None:
+            # 108 is PaliGemma's '\n' prompt-end separator (openpi layout)
+            return [sp.bos_id()] + sp.Encode(prompt_text) + [108]
+        from flash_rt.core.utils.pi05_prompt import format_pi05_prompt
+        return sp.Encode(format_pi05_prompt(prompt_text, state), add_bos=True)
 
     def _set_lang(self, lang_len: int, tokens: list):
         ids = torch.tensor(tokens, dtype=torch.long, device="npu")
