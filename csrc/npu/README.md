@@ -1,6 +1,9 @@
 # Standalone Ascend kernels
 
-Build with `bash scripts/npu/build.sh` after activating CANN. This subtree
+For Ascend 950DT Pi0.5, build the optional gated AdaRMS and decoder RoPE
+kernels with `bash scripts/npu/build_950.sh`. See the [950DT switches](../../docs/deployment_npu.md#ascend-950dt-bf16).
+
+For 910B4, run `bash scripts/npu/build.sh` after activating CANN. This subtree
 has no CUDA, HIP, PyTorch C++ extension, or root CMake dependency.
 
 Which units enter the build is chosen per model, because a shared object that no

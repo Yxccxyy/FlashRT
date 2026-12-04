@@ -15,8 +15,9 @@ Execution model (BF16 or real-data calibrated static encoder INT8):
 - ``infer`` only refills the static image/noise buffers, replays the
   graph and reads the actions back (unnormalised to robot space).
 
-Ascend950DT uses BF16 with CANN attention. Set FLASHRT_NPU_GATED_ADA=1
-before loading the model to capture the native 950DT gated AdaRMS kernel.
+Ascend950DT uses BF16 with CANN attention. Before loading the model, set
+FLASHRT_NPU_GATED_ADA=1 for native gated AdaRMS or FLASHRT_NPU_DECODER_ROPE=1
+for fused decoder rotary and KV append. The two switches are independent.
 The fp32 CPU weights are kept as
 ``self.wref`` so an eager fp32 CPU pass
 is available for cosine gating (``reference_actions``).
@@ -50,6 +51,13 @@ _NPU_ONLY = object()
 
 
 from flash_rt.npu.models.pi05.captured import _CapturedRunner
+
+
+def _kernel_enabled(name: str) -> bool:
+    value = os.environ.get(name, "0")
+    if value not in ("0", "1"):
+        raise ValueError(f"{name} must be 0 or 1")
+    return value == "1"
 
 
 class Pi05TorchFrontendNpu:
@@ -91,16 +99,11 @@ class Pi05TorchFrontendNpu:
 
         if self._is_950dt:
             from flash_rt.npu.models.pi05.attention import fused_infer_attention
-            self._decoder_rope = self._encoder_rope = None
-            self._euler_kernel = self._image_patches = None
-            gated_ada = os.environ.get("FLASHRT_NPU_GATED_ADA", "0")
-            if gated_ada == "1":
-                from flash_rt.npu.core.native_kernels import GatedAdaRms950
-                self._ada_kernel = GatedAdaRms950()
-            elif gated_ada == "0":
-                self._ada_kernel = npu_fast.gated_ada_torch
-            else:
-                raise ValueError("FLASHRT_NPU_GATED_ADA must be 0 or 1")
+            from flash_rt.npu.core.native_kernels import DecoderRope950, GatedAdaRms950
+            self._encoder_rope = self._euler_kernel = self._image_patches = None
+            self._decoder_rope = DecoderRope950() if _kernel_enabled("FLASHRT_NPU_DECODER_ROPE") else None
+            self._ada_kernel = (GatedAdaRms950() if _kernel_enabled("FLASHRT_NPU_GATED_ADA")
+                                else npu_fast.gated_ada_torch)
             self._full_attention = fused_infer_attention
         else:
             from flash_rt.npu.core.native_kernels import (

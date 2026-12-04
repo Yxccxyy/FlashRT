@@ -11,23 +11,28 @@ backend; for GR00T N1.7 see
 
 ## Ascend 950DT BF16
 
-The optional Pi0.5 gated AdaRMS kernel targets Ascend950DT and was tested on
+The optional Pi0.5 kernels target Ascend950DT and were tested on
 the 9582 SKU with CANN 9.2.2, PyTorch 2.10.0 and torch-npu 2.10.0.post7.
 Activate that environment and run these commands from the repository root.
 
 ```bash
 bash scripts/npu/build_950.sh
 export FLASHRT_NPU_GATED_ADA=1
+export FLASHRT_NPU_DECODER_ROPE=1
 ```
 
-Set the switch before loading the model. The default value `0` selects the
+The switches are independent. The first fuses gated residual updates and
+AdaRMSNorm. The second fuses decoder QKV splitting, FP32 rotary math and
+in-place KV writes. Rebuild the library if it predates the RoPE kernel.
+Set each switch before loading the model. The default value `0` selects the
 Torch implementation. Value `1` loads `flash_rt/npu/lib/libflashrt_npu_950.so`,
 checks its ABI and target, and captures the fused kernel in the NPU graph.
 To use a separate build directory, set `FLASHRT_NPU_BUILD_DIR` when building
 and point `FLASHRT_NPU_LIBRARY_950` at the resulting file when running.
 Reload the model to change the captured implementation.
 
-See the [950DT benchmark](../benchmarks/pi05_950/gated_ada/README.md)
+See the [AdaRMS benchmark](../benchmarks/pi05_950/gated_ada/README.md)
+and [decoder RoPE benchmark](../benchmarks/pi05_950/decoder_rope/README.md)
 for the LIBERO configuration and parity checks.
 
 ## Ascend 910B4 build and run

@@ -62,6 +62,10 @@ meta["gated_ada"] = getattr(pipe._ada_kernel, "__name__", type(pipe._ada_kernel)
 if hasattr(pipe._ada_kernel, "library"):
     library = Path(pipe._ada_kernel.library._name)
     meta["gated_ada_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
+meta["decoder_rope"] = type(pipe._decoder_rope).__name__ if pipe._decoder_rope is not None else "torch"
+if hasattr(pipe._decoder_rope, "library"):
+    library = Path(pipe._decoder_rope.library._name)
+    meta["decoder_rope_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
 print(meta, flush=True)
 current = {}
 def monitor(obj, attr, key):

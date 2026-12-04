@@ -26,6 +26,13 @@ class _NativeLibrary:
         abi.verify(self.library, "dispatch", expected_soc=self.soc)
 
 
+class _Dispatch950:
+    soc = abi.SOC_950DT
+    filename = "libflashrt_npu_950.so"
+    override = "FLASHRT_NPU_LIBRARY_950"
+    build_script = "scripts/npu/build_950.sh"
+
+
 class RowQuantizer(_NativeLibrary):
     def __init__(self):
         super().__init__()
@@ -56,7 +63,13 @@ class DecoderRope(_NativeLibrary):
     """Fused merged-QKV split, FP32 rotary math and in-place KV append."""
     def __init__(self):
         super().__init__()
-        self.launch = self.library.flashrt_npu_decoder_rope
+        try:
+            self.launch = self.library.flashrt_npu_decoder_rope
+        except AttributeError as exc:
+            raise ImportError(
+                f"{self.library._name} lacks flashrt_npu_decoder_rope. "
+                f"Rebuild with {self.build_script}."
+            ) from exc
         self.launch.argtypes = [C.c_void_p] * 7 + [C.c_int] * 2
         self.launch.restype = C.c_int
 
@@ -66,11 +79,11 @@ class DecoderRope(_NativeLibrary):
                 or not qkv.is_contiguous() or qkv.device.type != "npu"):
             raise ValueError("decoder rotary input must be a contiguous BF16 NPU (rows,2560) matrix")
         rows = qkv.shape[0]
-        if prefix < 0 or rows <= 0:
+        if prefix < 0 or rows <= 0 or prefix + rows > 2**31 - 1:
             raise ValueError("invalid KV prefix or action row count")
         for tensor, dtype in ((cos, torch.float32), (sin, torch.float32),
                                (keys, torch.bfloat16), (values, torch.bfloat16)):
-            if (tensor.dtype != dtype or not tensor.is_contiguous() or tensor.ndim != 2
+            if (tensor is None or tensor.dtype != dtype or not tensor.is_contiguous() or tensor.ndim != 2
                     or tensor.shape[1] != 256 or tensor.shape[0] < prefix + rows
                     or tensor.device != qkv.device):
                 raise ValueError("invalid rotary table or KV buffer")
@@ -81,6 +94,10 @@ class DecoderRope(_NativeLibrary):
         if code:
             raise RuntimeError(f"native decoder rotary rejected arguments: {code}")
         return query
+
+
+class DecoderRope950(_Dispatch950, DecoderRope):
+    """950DT implementation of the merged-QKV rotary and KV append contract."""
 
 
 class GatedAdaRms(_NativeLibrary):
@@ -121,12 +138,8 @@ class GatedAdaRms(_NativeLibrary):
         return norm, updated
 
 
-class GatedAdaRms950(GatedAdaRms):
+class GatedAdaRms950(_Dispatch950, GatedAdaRms):
     """950DT implementation of the same gated AdaRMS tensor contract."""
-    soc = abi.SOC_950DT
-    filename = "libflashrt_npu_950.so"
-    override = "FLASHRT_NPU_LIBRARY_950"
-    build_script = "scripts/npu/build_950.sh"
 
 
 class GeluMulQuant(_NativeLibrary):

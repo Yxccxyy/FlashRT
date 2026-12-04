@@ -147,6 +147,59 @@ def test_950_gated_ada_checks_library_and_running_sku(monkeypatch):
         native_kernels.GatedAdaRms950()
 
 
+def test_950_decoder_rope_requires_new_symbol_without_breaking_gated_ada(monkeypatch):
+    from flash_rt.npu.core import abi, native_kernels
+
+    library = _FakeLibrary(abi.ABI_VERSION, abi.SOC_950DT)
+    library.flashrt_npu_gated_ada = _FakeSymbol(0)
+    monkeypatch.setattr(native_kernels.C, "CDLL", lambda path: library)
+    monkeypatch.setattr(abi, "_running_soc", lambda: "Ascend950DT_9582")
+    assert native_kernels.GatedAdaRms950().launch is library.flashrt_npu_gated_ada
+    with pytest.raises(ImportError, match=r"flashrt_npu_decoder_rope.*build_950.sh"):
+        native_kernels.DecoderRope950()
+
+    library.flashrt_npu_decoder_rope = _FakeSymbol(0)
+    kernel = native_kernels.DecoderRope950()
+    assert kernel.launch is library.flashrt_npu_decoder_rope
+    assert kernel.launch.argtypes == [ctypes.c_void_p] * 7 + [ctypes.c_int] * 2
+    assert kernel.launch.restype == ctypes.c_int
+
+
+def test_950_decoder_rope_validates_buffers_and_passes_prefix(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from flash_rt.npu.core.native_kernels import DecoderRope950
+
+    device = SimpleNamespace(type="npu")
+    stream = SimpleNamespace(npu_stream=10)
+    torch = SimpleNamespace(bfloat16="bf16", float32="fp32", empty=Mock(),
+                            npu=SimpleNamespace(current_stream=lambda dev: stream))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    def tensor(pointer, shape, dtype="bf16", contiguous=True):
+        return SimpleNamespace(device=device, dtype=dtype, ndim=len(shape), shape=shape,
+                               is_contiguous=lambda: contiguous, data_ptr=lambda: pointer)
+
+    qkv = tensor(11, (50, 2560))
+    cos, sin = (tensor(i, (709, 256), "fp32") for i in (12, 13))
+    query = torch.empty.return_value = tensor(14, (50, 2048))
+    keys, values = (tensor(i, (709, 256)) for i in (15, 16))
+    kernel = DecoderRope950.__new__(DecoderRope950)
+    kernel.launch = Mock(return_value=0)
+    assert kernel(qkv, cos, sin, keys, values, 659) is query
+    torch.empty.assert_called_once_with((50, 2048), dtype="bf16", device=device)
+    kernel.launch.assert_called_once_with(10, 11, 12, 13, 14, 15, 16, 659, 50)
+
+    for bad_keys in (tensor(15, (708, 256)), tensor(15, (709, 256), contiguous=False),
+                     tensor(15, (709, 256), "fp32")):
+        with pytest.raises(ValueError, match="KV buffer"):
+            kernel(qkv, cos, sin, bad_keys, values, 659)
+    for prefix in (-1, 660, 2**31):
+        with pytest.raises(ValueError):
+            kernel(qkv, cos, sin, keys, values, prefix)
+    kernel.launch.assert_called_once()
+
+
 def test_a_stale_library_is_refused_by_abi():
     """The four shared objects are built and loaded separately, so a partial
     rebuild leaves one behind with the same symbol names and a different

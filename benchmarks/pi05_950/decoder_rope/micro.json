@@ -1,0 +1,98 @@
+{
+  "card": "4",
+  "library": "libflashrt_npu_950.so",
+  "sha256": "2ba5c0ffc5a44ebb900eada90e6b2d0954aaa8f909d33d2d40d3c577343937ec",
+  "seed": 125,
+  "cases": [
+    {
+      "rows": 50,
+      "prefix": 666,
+      "slack": 0,
+      "trials": 128,
+      "bit_mismatches": 0,
+      "torch_us": {
+        "p10": 17.65430588275194,
+        "p50": 17.67571922391653,
+        "p90": 17.710735835134983
+      },
+      "fused_us": {
+        "p10": 1.613354659639299,
+        "p50": 1.6451093833893538,
+        "p90": 1.6893687890842557
+      }
+    },
+    {
+      "rows": 10,
+      "prefix": 659,
+      "slack": 3,
+      "trials": 32,
+      "bit_mismatches": 0,
+      "torch_us": {
+        "p10": 10.955342091619968,
+        "p50": 10.969249997287989,
+        "p90": 11.041362583637238
+      },
+      "fused_us": {
+        "p10": 1.0708952671848238,
+        "p50": 1.0797500144690275,
+        "p90": 1.1056124698370695
+      }
+    },
+    {
+      "rows": 1,
+      "prefix": 0,
+      "slack": 0,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 1,
+      "prefix": 1,
+      "slack": 5,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 50,
+      "prefix": 0,
+      "slack": 7,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 50,
+      "prefix": 664,
+      "slack": 4,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 63,
+      "prefix": 3,
+      "slack": 0,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 64,
+      "prefix": 511,
+      "slack": 1,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 65,
+      "prefix": 512,
+      "slack": 0,
+      "trials": 4,
+      "bit_mismatches": 0
+    },
+    {
+      "rows": 129,
+      "prefix": 665,
+      "slack": 3,
+      "trials": 4,
+      "bit_mismatches": 0
+    }
+  ]
+}
