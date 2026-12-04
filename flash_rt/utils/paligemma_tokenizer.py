@@ -124,13 +124,27 @@ def encode_pi05_prompt(sp, prompt: str) -> list[int]:
     return [sp.bos_id()] + sp.Encode(cleaned) + [108]
 
 
+_SP_PROCESSOR = None
+_SP_PATH = None
+
+
 def load_paligemma_sentencepiece():
     """Return a loaded `sentencepiece.SentencePieceProcessor` for the
     PaliGemma model. Raises FileNotFoundError with a helpful download
     command if the model file can't be located.
+
+    The processor is cached per process: ``SentencePieceProcessor.Load``
+    re-parses the ~4 MiB model file on every call, which costs tens of
+    milliseconds and dominates the tokenize path when the state prompt is
+    rebuilt each frame. The cached instance is only reused while the resolved
+    model path is unchanged, so an explicit ``FLASH_RT_PALIGEMMA_TOKENIZER``
+    override still takes effect on the next call.
     """
+    global _SP_PROCESSOR, _SP_PATH
     import sentencepiece as spm
     path = resolve_paligemma_tokenizer_path()
+    if _SP_PROCESSOR is not None and _SP_PATH == path:
+        return _SP_PROCESSOR
     sp = spm.SentencePieceProcessor()
     if not sp.Load(path):
         raise RuntimeError(
@@ -138,4 +152,6 @@ def load_paligemma_sentencepiece():
             "or not a valid SentencePiece model. Re-download via:\n"
             f"  curl -L {_DOWNLOAD_URL} -o {path}"
         )
+    _SP_PROCESSOR = sp
+    _SP_PATH = path
     return sp
