@@ -39,6 +39,15 @@ def profile_pair(out, old, new, prompt, frame, summarize):
     return reports
 
 
+def restore_action_out(weights, fast):
+    if weights.pop("action_out_kernel", None) is None:
+        return
+    for i in range(fast.DEC_L):
+        prefix = f"{fast._DP}.{i}"
+        panels = weights.pop(prefix + ".out.packed")
+        weights[prefix + ".self_attn.o_proj.weight"] = panels.transpose(1, 2).reshape(1024, 2048).contiguous()
+
+
 def restore_action_qkv(weights, fast):
     if weights.pop("action_qkv_kernel", None) is None:
         return
@@ -49,7 +58,7 @@ def restore_action_qkv(weights, fast):
 
 
 def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
-         keep_action_qkv=False, argv=None):
+         keep_action_qkv=False, keep_action_out=False, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -74,9 +83,11 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 precision="bf16", use_fp8=False, action_horizon=50,
                                 num_steps=10, num_views=2)
     new = model.pipeline
-    # Historical comparisons expect separate QKV projection and rotary calls.
-    if not keep_action_qkv or standalone_gu:
+    # Historical comparisons retain the projection paths they originally measured.
+    if not keep_action_out or not keep_action_qkv or standalone_gu:
         new.wfast = dict(new.wfast)
+    if not keep_action_out:
+        restore_action_out(new.wfast, fast)
     if not keep_action_qkv:
         restore_action_qkv(new.wfast, fast)
     if standalone_gu:

@@ -25,7 +25,7 @@ def inventory(root):
             kind = "attention"
         elif any(k in name for k in ("encoder_cv_950", "encoder_gu_950", "gated_ada_950",
                                       "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
-                                      "action_gu_950", "down_split")):
+                                      "action_gu_950", "action_out_950", "down_split")):
             kind = "custom"
         elif name.startswith("aclnn") or name in ("AddLayerNorm", "RmsNorm"):
             kind = "cann_mm" if "MatMul" in name else "cann_other"

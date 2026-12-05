@@ -184,6 +184,27 @@ def action_gu(x, weights, prefix):
     return torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
 
 
+def pack_action_out_(weights, kernel):
+    """Replace dense attention output weights with per-column NZ panels."""
+    n = kernel.N
+    for i in range(DEC_L):
+        prefix = f"{_DP}.{i}"
+        name = prefix + ".self_attn.o_proj.weight"
+        w = weights[name]
+        if w.shape != (1024, 2048) or w.dtype != torch.bfloat16:
+            raise ValueError("expected BF16 action O weights [1024,2048]")
+        weights[prefix + ".out.packed"] = w.reshape(1024 // n, n, 128, 16).transpose(1, 2).contiguous()
+        del weights[name]
+    weights["action_out_kernel"] = kernel
+
+
+def action_out(x, weights, prefix):
+    kernel = weights.get("action_out_kernel")
+    if kernel is not None:
+        return kernel(x, weights[prefix + ".out.packed"])
+    return linear(x, weights[prefix + ".self_attn.o_proj.weight"])
+
+
 def pack_action_down_(weights, kernel):
     """Store the 50-row projection in four NZ column panels before overlays."""
     for i in range(DEC_L):
@@ -524,7 +545,7 @@ def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
         vh = v_full.reshape(-1, DEC_NKV, DEC_HD).transpose(0, 1).expand(
             DEC_NH, -1, DEC_HD)
         o = attention(qh, kh, vh)
-        o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
+        o = action_out(o, wf, p)
         x = x + o * gate_a
         x_mod, gate_f = _ada(x, style_mlp[i])
         hidden = action_gu(x_mod, wf, p)
@@ -630,7 +651,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
         else:
             o = full_attention(q_rot, kbufs[i][:total], vbufs[i][:total],
                                 DEC_NH, DEC_NKV)
-        o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
+        o = action_out(o, wf, p)
         if joint is not None:
             gamma, shift, gate_f = style_mlp[i]
             hidden, x = joint(x, o, gate_a, gamma, shift, wf[p + ".gu.packed"])

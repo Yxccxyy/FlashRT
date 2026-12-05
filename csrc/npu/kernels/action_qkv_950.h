@@ -31,50 +31,8 @@ __aicore__ inline void publish(LocalTensor<float> acc) {
 template<int N, int Panel>
 __aicore__ inline void project(GM_ADDR input, GM_ADDR packed) {
     static_assert(Panel == 128 || Panel == 256 || Panel == 512);
-    GlobalTensor<bfloat16_t> x, w;
-    x.SetGlobalBuffer((__gm__ bfloat16_t*)input);
-    w.SetGlobalBuffer((__gm__ bfloat16_t*)packed + GetBlockIdx() * N * depth);
-    // One complete output tile fits in L1. Queue independent panel loads
-    // and let MTE1 start on the first panel before the last one arrives.
-    LocalTensor<bfloat16_t> a1(TPosition::A1, 0, m * depth);
-    LocalTensor<bfloat16_t> b1(TPosition::B1, m * depth * sizeof(bfloat16_t), N * depth);
-    LocalTensor<bfloat16_t> a2(TPosition::A2, 0, 2 * m * inner);
-    LocalTensor<bfloat16_t> b2(TPosition::B2, 0, 2 * N * inner);
     LocalTensor<float> acc(TPosition::CO1, 0, m * N);
-    Nd2NzParams p{};
-    p.ndNum = 1;
-    p.nValue = rows;
-    p.dValue = Panel;
-    p.srcDValue = depth;
-    p.dstNzC0Stride = m;
-    p.dstNzNStride = 1;
-#pragma unroll
-    for (int k = 0; k < depth; k += Panel) {
-        DataCopy(a1[k * m], x[k], p);
-        DataCopy(b1[k * N], w[k * N], Panel * N);
-        SetFlag<HardEvent::MTE2_MTE1>(k / Panel);
-    }
-#pragma unroll
-    for (int k = 0; k < depth; k += inner) {
-        const int slot = (k / inner) & 1;
-        if (k % Panel == 0) WaitFlag<HardEvent::MTE2_MTE1>(k / Panel);
-        if (k >= 2 * inner) WaitFlag<HardEvent::M_MTE1>(slot);
-        auto a = a2[slot * m * inner];
-        auto b = b2[slot * N * inner];
-        action_mm::load<m, inner>(a, a1, k);
-        action_mm::load<N, inner>(b, b1, k);
-        SetFlag<HardEvent::MTE1_M>(slot);
-        WaitFlag<HardEvent::MTE1_M>(slot);
-        MmadParams mm{};
-        mm.m = m;
-        mm.n = N;
-        mm.k = inner;
-        mm.cmatrixInitVal = k == 0;
-        Mmad(acc, a, b, mm);
-        if (k + 2 * inner < depth) SetFlag<HardEvent::M_MTE1>(slot);
-    }
-    SetFlag<HardEvent::M_FIX>(0);
-    WaitFlag<HardEvent::M_FIX>(0);
+    action_mm::project50<depth, N, Panel, inner>(input, packed, acc);
     publish<N>(acc);
 }
 }  // namespace cube

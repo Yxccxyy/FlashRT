@@ -6,4 +6,5 @@
 #include "kernels/action_gu_950.cpp"
 #include "kernels/action_ada_gu_950.cpp"
 #include "kernels/action_qkv_950.cpp"
+#include "kernels/action_out_950.cpp"
 #include "abi.h"

@@ -35,6 +35,9 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   channels together at load time. One kernel projects Q/K/V, rotates Q/K
   and writes the action suffix of the KV cache. Attention still uses CANN.
   See the [action QKV measurements](../benchmarks/pi05_950/action_mm/qkv/README.md).
+- At the same horizon, the action attention output projection uses 32 Cube
+  cores. Each core computes the full reduction for 32 columns. See the
+  [output projection measurements](../benchmarks/pi05_950/action_mm/out/README.md).
 - With an action horizon of 50, the action expert also packs its Down
   weights at load time and uses a fixed BF16 projection with eight FP32
   partial sums. Other horizons retain CANN MatMul. See the

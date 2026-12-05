@@ -17,6 +17,8 @@ def collect(root):
             op = shapes.get(row["Input Shapes"].strip('"'))
             if "action_down" in row["Name"] and "down_split" in row["Name"]:
                 times["down"].append(float(row["Duration(us)"]))
+            elif "action_out_950" in row["Name"]:
+                times["out"].append(float(row["Duration(us)"]))
             elif "action_qkv_950" in row["Name"]:
                 fused_qkv.append(float(row["Duration(us)"]))
             elif "action_ada_gu_950" in row["Name"]:

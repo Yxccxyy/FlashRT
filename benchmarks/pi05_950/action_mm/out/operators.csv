@@ -1,0 +1,27 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,MatMul/Addmm,218,4.56801,23.36
+kernel,_ZN10encoder_gu14encoder_gu_950ILi112ELb1ELb1EEEvPhS1_S1_ii,17,4.07804,20.854
+kernel,FusedInferAttentionScore,224,3.94881,20.193
+kernel,_ZN10action_ada17action_ada_gu_950ILi6ELi4EEEvPhS1_S1_S1_S1_S1_S1_S1_S1_,180,1.74322,8.914
+kernel,_ZN11action_down10down_splitILi8ELb0EEEvPhS1_S1_S1_ii,180,1.25275,6.406
+kernel,_ZN10action_qkv14action_qkv_950ILi64ELi128EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.937,4.792
+kernel,_ZN10action_out14action_out_950ILi32ELi256ELi128EEEvPhS1_S1_,180,0.90053,4.605
+kernel,_ZN11encoder_qkv14encoder_cv_950ILi112EEEvPhS1_S1_S1_S1_S1_S1_ii,18,0.4903,2.507
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb1EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.47157,2.411
+kernel,AddLayerNorm,55,0.36879,1.886
+kernel,Add,74,0.23628,1.208
+kernel,GELU,27,0.17111,0.875
+kernel,RmsNorm,18,0.12047,0.616
+kernel,aclnnAddRmsNorm_AddRmsNorm_AddRmsNorm,17,0.11343,0.58
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb0EEEvPhS1_S1_S1_S1_S1_S1_i,10,0.03187,0.163
+kernel,Mul,11,0.03061,0.157
+kernel,Cast,14,0.0292,0.149
+kernel,aclnnSub_SubAiCore_Sub,10,0.02713,0.139
+kernel,aclnnInplaceCopy_TransposeAiCore_Transpose,3,0.01863,0.095
+kernel,aclnnDivs_RealDivAiCore_RealDiv,1,0.0064,0.033
+kernel,aclnnCat_ConcatD_ConcatD,1,0.00526,0.027
+kernel,aclnnInplaceCopy_TensorMoveAiCore_TensorMove,1,0.00335,0.017
+kernel,aclnnSubs_SubAiCore_Sub,1,0.00246,0.013
+encoder_sequence,"Gate, Up and GeGLU",17,4.07804,20.854
+encoder_sequence,MLP Down,17,2.02044,10.332
+encoder_sequence,QKV mixed projection and rotary,18,0.4903,2.507
