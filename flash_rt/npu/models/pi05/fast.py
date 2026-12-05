@@ -389,6 +389,40 @@ def encoder_down_weight(weight, n):
     return weight.reshape(2048 // n, n, 1024, 16).transpose(1, 2).contiguous()
 
 
+class EncoderOutProjection:
+    """Pack the Gemma O weight once and lazily restore it for other lengths."""
+
+    def __init__(self, kernel, weight):
+        n = kernel.N
+        if (weight.shape != (2048, 2048) or weight.dtype != torch.bfloat16
+                or n <= 0 or n % 16 or 2048 % n):
+            raise ValueError("expected BF16 encoder O [2048,2048] and aligned column tiles")
+        self.kernel = kernel
+        self.packed = weight.reshape(2048 // n, n, 128, 16).transpose(1, 2).contiguous()
+        self.dense = None
+
+    def dense_weight(self):
+        if self.dense is None:
+            self.dense = self.packed.transpose(1, 2).reshape(2048, 2048).contiguous()
+        return self.dense
+
+    def __call__(self, attention, residual, gamma):
+        if self.kernel.supports_rows(attention.shape[0]):
+            return self.kernel(attention, self.packed, residual, gamma)
+        import torch_npu
+        projected = linear(attention, self.dense_weight())
+        norm, _, updated = torch_npu.npu_add_rms_norm(residual, projected, gamma, EPS)
+        return norm, updated.to(torch.bfloat16)
+
+
+def pack_encoder_out_(weights, kernel):
+    for i in range(ENC_L - 1):
+        p = f"{_EP}.{i}"
+        name = f"{p}.self_attn.o_proj.weight"
+        weights[f"{p}.out.native"] = EncoderOutProjection(kernel, weights[name])
+        del weights[name]
+
+
 class EncoderDownProjection:
     """Keep only packed weights unless a prefix needs the CANN fallback."""
 
@@ -420,8 +454,10 @@ class EncoderMLP950:
     def __call__(self, x, other, gamma):
         import torch_npu
         xn, _, residual = torch_npu.npu_add_rms_norm(x, other, gamma, EPS)
+        return self.forward_normalized(xn, residual.to(torch.bfloat16))
+
+    def forward_normalized(self, xn, residual):
         hidden = self.kernel(xn, self.panels)
-        residual = residual.to(torch.bfloat16)
         if self.down_kernel is not None:
             return None, self.down(hidden, residual)
         return linear(hidden, self.down), residual
@@ -492,12 +528,18 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
         if cache_only and i == ENC_L - 1:
             cache.append((k_rot.contiguous(), v.contiguous()))
             break
+        out_norm = wf.get(f"{p}.out.native")
         if f"{p}.attention.quantized" in wf:
             o = wf[f"{p}.attention.quantized"](q_rot, k_rot, v)
+            out_norm = None
         else:
             o = full_attention(q_rot, k_rot, v, ENC_NH, ENC_NKV)
-            o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
-        if f"{p}.mlp.native" in wf:
+            if out_norm is None:
+                o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
+        if out_norm is not None:
+            xn_ff, x = out_norm(o, x, wf[f"{p}.gamma_f"])
+            d, x = wf[f"{p}.mlp.native"].forward_normalized(xn_ff, x)
+        elif f"{p}.mlp.native" in wf:
             d, x = wf[f"{p}.mlp.native"](x, o, wf[f"{p}.gamma_f"])
         else:
             if f"{p}.gu.norm" in wf:

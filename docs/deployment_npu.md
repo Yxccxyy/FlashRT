@@ -26,13 +26,15 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
 - The observation encoder packs QKV weights into per-head NZ panels at load
   time. One mixed Cube/Vector kernel projects QKV, applies RoPE and writes
   the KV prefix.
-- In the first 17 encoder layers, another mixed kernel computes the Gate
-  and Up projections, tanh GELU and multiplication. For 513 to 1024
-  observation positions inclusive, a second kernel fuses Down with the
-  residual addition. Other lengths use CANN. The first such fallback
-  caches about 1.06 GiB of extra dense weights. See the
-  [Gate/Up measurements](../benchmarks/pi05_950/encoder_gu/README.md)
-  and [Down measurements](../benchmarks/pi05_950/encoder_down/README.md).
+- In the first 17 encoder layers, one kernel computes the Gate and Up
+  projections, tanh GELU and multiplication. For 513 to 1024 observation
+  positions inclusive, one kernel combines the attention output projection,
+  residual addition and RMSNorm. Another fuses Down and residual addition.
+  Other lengths use CANN for these two operations. The first fallback caches
+  extra dense weights (136 MiB for O and about 1.06 GiB for Down). See the
+  [O projection](../benchmarks/pi05_950/encoder_out/README.md),
+  [Gate/Up](../benchmarks/pi05_950/encoder_gu/README.md)
+  and [Down](../benchmarks/pi05_950/encoder_down/README.md) measurements.
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
 - With an action horizon of 50, the graph decoder packs matching rotary

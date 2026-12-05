@@ -1,0 +1,13 @@
+stage,kind,calls,ms
+image,cann_other,12,0.058715
+image,cann_mm,1,0.034252
+vision,cann_other,137,0.687682
+vision,cann_mm,163,2.112697
+vision,attention,27,0.304259
+gemma,cann_other,18,0.115133
+gemma,custom,69,6.858045
+gemma,attention,17,0.532762
+action,cann_mm,20,0.060455
+action,custom,910,5.329006
+action,attention,180,3.117917
+action,cann_other,32,0.077433

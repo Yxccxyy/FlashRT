@@ -105,7 +105,7 @@ class Pi05TorchFrontendNpu:
             self._encoder_rope = self._euler_kernel = self._image_patches = None
             if self._fused_ops:
                 from flash_rt.npu.core.native_kernels import (
-                    DecoderRope950, EncoderCV950, EncoderDown950, EncoderGU950, GatedAdaRms950,
+                    DecoderRope950, EncoderCV950, EncoderDown950, EncoderGU950, EncoderOut950, GatedAdaRms950,
                 )
                 self._prefix_projection = EncoderCV950()
                 encoder_gu = EncoderGU950()
@@ -152,6 +152,7 @@ class Pi05TorchFrontendNpu:
         if self._fused_ops:
             npu_fast.pack_encoder_qkv_(self.wb)
             npu_fast.pack_encoder_mlp_(self.wb, encoder_gu, EncoderDown950())
+            npu_fast.pack_encoder_out_(self.wb, EncoderOut950())
             if self.chunk_size == 50:
                 from flash_rt.npu.core.native_kernels import (
                     ActionAdaGU950, ActionDown950, ActionGU950, ActionOut950, ActionQKV950,

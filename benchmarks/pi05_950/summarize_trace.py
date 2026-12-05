@@ -71,7 +71,7 @@ for i, op in enumerate(ops):
 
 # Anchor at the encoder residual norm and include Down in both comparisons.
 for i, row in enumerate(rows):
-    if "AddRmsNorm" not in row["Name"] or i + 2 >= len(rows):
+    if not ("AddRmsNorm" in row["Name"] or "encoder_out_950" in row["Name"]) or i + 2 >= len(rows):
         continue
     start = i + 1
     if "encoder_gu_950" in ops[start]:

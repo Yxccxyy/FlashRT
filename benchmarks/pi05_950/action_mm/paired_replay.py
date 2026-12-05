@@ -39,6 +39,14 @@ def profile_pair(out, old, new, prompt, frame, summarize):
     return reports
 
 
+def restore_encoder_out(weights, fast):
+    for i in range(fast.ENC_L - 1):
+        prefix = f"{fast._EP}.{i}"
+        projection = weights.pop(prefix + ".out.native", None)
+        if projection is not None:
+            weights[prefix + ".self_attn.o_proj.weight"] = projection.dense_weight()
+
+
 def restore_encoder_down(weights, fast):
     # Only clone the MLP wrappers. Keep Gate/Up and all other weights shared.
     for i in range(fast.ENC_L - 1):
@@ -70,7 +78,8 @@ def restore_action_qkv(weights, fast):
 
 
 def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
-         keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False, argv=None):
+         keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False,
+         compare_encoder_out=False, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -96,9 +105,11 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 num_steps=10, num_views=2)
     new = model.pipeline
     # Historical comparisons retain the projection paths they originally measured.
-    if not compare_encoder_down:
+    if not compare_encoder_out:
         new.wfe = dict(new.wfe)
-        restore_encoder_down(new.wfe, fast)
+        restore_encoder_out(new.wfe, fast)
+        if not compare_encoder_down:
+            restore_encoder_down(new.wfe, fast)
     if not keep_action_out or not keep_action_qkv or standalone_gu:
         new.wfast = dict(new.wfast)
     if not keep_action_out:
@@ -111,6 +122,9 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     # Only the projection being measured changes between paths.
     old = copy.copy(new)
     old._runners, old._lat, old.wfast = {}, [], dict(new.wfast)
+    if compare_encoder_out:
+        old.wfe = dict(new.wfe)
+        restore_encoder_out(old.wfe, fast)
     if compare_encoder_down:
         old.wfe = dict(new.wfe)
         restore_encoder_down(old.wfe, fast)

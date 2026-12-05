@@ -335,6 +335,46 @@ class EncoderGU950(_Dispatch950, _NativeLibrary):
         return out
 
 
+class EncoderOut950(_Dispatch950, _NativeLibrary):
+    """Gemma attention output projection, BF16 residual and RMSNorm."""
+
+    N = 256
+
+    @staticmethod
+    def supports_rows(rows):
+        return 513 <= rows <= 1024
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_encoder_out
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 8 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, packed, residual, gamma):
+        import torch
+        if (x.ndim != 2 or x.shape[1] != 2048 or not self.supports_rows(x.shape[0])
+                or x.device.type != "npu" or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU input [rows,2048]")
+        for name, tensor, shape in (
+            ("packed weight", packed, (2048 // self.N, 128, self.N, 16)),
+            ("residual", residual, x.shape),
+            ("gamma", gamma, (2048,)),
+        ):
+            if (tensor is None or tensor.shape != shape or tensor.device != x.device
+                    or tensor.dtype != x.dtype or not tensor.is_contiguous()):
+                raise ValueError(f"invalid encoder O {name}")
+        tmp, norm, updated = (torch.empty_like(x) for _ in range(3))
+        args = (x, packed, residual, gamma, tmp, norm, updated)
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
+                         *(t.data_ptr() for t in args), x.shape[0])
+        if rc:
+            raise RuntimeError(f"encoder O launch rejected arguments ({rc})")
+        return norm, updated
+
+
 class EncoderDown950(_Dispatch950, _NativeLibrary):
     """Gemma BF16 Down projection and residual addition for a dynamic prefix."""
 

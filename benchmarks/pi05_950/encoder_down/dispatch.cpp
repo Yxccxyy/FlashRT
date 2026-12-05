@@ -4,7 +4,7 @@ template<int M, int N, int Inner, int Panel, int Slots>
 __global__ __aicore__ void down_only(GM_ADDR x, GM_ADDR w, GM_ADDR out, int rows) {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIC_ONLY);
     if ASCEND_IS_AIC {
-        encoder_down::cube::project<M, N, Inner, false, Panel, Slots>(x, w, out, rows);
+        encoder_projection::project<M, N, Inner, false, Panel, Slots, 16384>(x, w, out, rows);
     }
 }
 
