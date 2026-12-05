@@ -1,0 +1,25 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,MatMul/Addmm,1026,14.43598,43.952
+kernel,Cast,2276,4.14419,12.617
+kernel,FusedInferAttentionScore,224,3.99548,12.165
+kernel,Add,804,2.20446,6.712
+kernel,RmsNorm,388,2.0362,6.199
+kernel,RoPE,396,1.5347,4.673
+kernel,Slice,540,1.34478,4.094
+kernel,Mul,388,1.27908,3.894
+kernel,GeGLU,180,0.77852,2.37
+kernel,GELU,44,0.54538,1.66
+kernel,AddLayerNorm,55,0.36981,1.126
+kernel,aclnnAddRmsNorm_AddRmsNorm_AddRmsNorm,17,0.11449,0.349
+kernel,aclnnSub_SubAiCore_Sub,10,0.02504,0.076
+kernel,aclnnInplaceCopy_TransposeAiCore_Transpose,3,0.01855,0.056
+kernel,aclnnDivs_RealDivAiCore_RealDiv,1,0.00698,0.021
+kernel,aclnnCat_ConcatD_ConcatD,1,0.00527,0.016
+kernel,aclnnInplaceCopy_TensorMoveAiCore_TensorMove,1,0.00348,0.011
+kernel,aclnnSubs_SubAiCore_Sub,1,0.00254,0.008
+baseline_sequence,gated AdaRMS,370,7.51774,22.889
+baseline_sequence,QKV slices and RoPE,180,3.91022,11.905
+encoder_sequence,"Gate, Up and GeGLU",17,4.39478,13.38
+encoder_sequence,MLP Down,17,2.02361,6.161
+encoder_sequence,QKV projection,18,0.63537,1.934
+encoder_sequence,QKV rotary and casts,18,0.46229,1.407

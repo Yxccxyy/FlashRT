@@ -1,33 +1,84 @@
-# π0.5 在 950DT 上替换非 Attention 算子
+# π0.5 在 950DT 上的非 Attention 算子融合
 
-目标是让常用 BF16 图回放路径仅在 Attention 调用 CANN 现成算子。自研内核继续使用 Ascend C、CANN 编译器和运行时。范围为 B=1、双相机、50 个动作、10 轮去噪。权重准备、分词和首次捕图不计入统计。保留总开关 `FLASHRT_NPU_FUSED_OPS`，不新增单算子开关。
+在 **B=1、双相机、BF16、50 步动作、10 轮去噪** 的实测图中，非 Attention 的 CANN 调用已全部替换。开启 `FLASHRT_NPU_FUSED_OPS=1` 并重新加载模型即可使用。编译、图运行时和自研 Ascend C 内核仍依赖 CANN。
 
-## 当前覆盖
+## 性能
 
-[动作专家 QKV 融合](action_mm/qkv/README.md)和 [O 投影替换](action_mm/out/README.md)将非 Attention 的 CANN 调用从 811 次降到 451 次。[PaliGemma Down 和残差融合](encoder_down/README.md)和 [O 投影、残差及 RMSNorm 融合](encoder_out/README.md)各替换 34 次，剩余 **383 次**。
+共享 Ascend 950DT 9582 0 号卡，CANN 9.2.2，LIBERO 第一个 episode 的 214 帧。表中时间单位均为 ms。整图回放仅统计设备图执行，predict 包含分词、输入输出处理和回放，不含仿真和渲染。连续观测使用已预热的图。
 
-[第 23 帧](encoder_out/inventory.csv)的观测长度为 666。整图共 1586 次调用，其中 979 次自研、224 次 CANN Attention。剩余 383 次合计 3.146 ms，约占内核累计耗时的 16.3%。替换后仍需执行相应计算，不能将这部分时间全部计为收益。
+| 总开关 | 回放中位数 | 回放 P95 | predict 中位数 | predict P95 | 第 23 帧调用次数 |
+|---|---:|---:|---:|---:|---:|
+| [关闭](integrated/off.json) | 33.113 | 33.159 | 34.046 | 34.261 | 6355 |
+| [开启](integrated/serving.json) | 18.219 | 18.242 | 18.862 | 19.145 | 1353 |
 
-| 模块 | 待替换 MM | 其他待替换 | 合计 | 耗时 ms |
+开启全部融合后，回放中位数下降 **45.0%**，predict 中位数下降 **44.6%**，整图少 5002 次调用。
+
+[关闭时的算子统计](integrated/off_operators.csv)和[开启时的算子统计](integrated/operators.csv)均取第 23 帧。总开关对比使用两次独立加载，两边均复用分词器。关闭时视觉改动已暂存，记录的 HEAD 为 `9612af77`。其源码差异哈希与 `git diff 9612af77 8c0ac5ee -- flash_rt` 一致，开启时同一份推理代码已经提交。首次请求包含建图，单独记录在各自的 summary 中。
+
+### 本轮增量
+
+以 `76c03705` 的 O 投影融合为起点，在同一进程内恢复对应旧路径。每轮先预热 214 帧，随后逐帧交替执行两条图，输入和噪声相同。第二轮交换首次捕图和回放顺序。
+
+| 整图回放 | 原中位数 | 新中位数 | 原 P95 | 新 P95 | 更快帧数 |
+|---|---:|---:|---:|---:|---:|
+| [原路径先捕图](integrated/all.json) | 19.309 | 18.257 | 19.373 | 18.281 | [214/214](integrated/all.csv) |
+| [新路径先捕图](integrated/reverse.json) | 19.285 | 18.199 | 19.338 | 18.224 | [214/214](integrated/reverse.csv) |
+
+两轮整图中位数分别下降 5.45% 和 5.63%，原始输出和最终动作逐字节一致。各阶段独立运行，单项收益受图内存布局及共享卡负载影响，不能直接相加。
+
+| 阶段 | 被替换的调用 | 自研调用 | 整图调用 | 剩余非 Attention CANN |
 |---|---:|---:|---:|---:|
-| 动作输入输出和去噪更新 | 20 | 32 | 52 | 0.138 |
-| PaliGemma 的 Gemma 2B | 0 | 18 | 18 | 0.115 |
-| PaliGemma 的 SigLIP、视觉投影和拼接 | 163 | 137 | 300 | 2.800 |
-| 图像处理和 Patch 投影 | 1 | 12 | 13 | 0.093 |
-| 合计 | 184 | 199 | 383 | 3.146 |
+| [起点，Gemma O 投影融合](encoder_out/README.md) | — | — | 1586 | 383 |
+| [Gemma 注意力前 RMSNorm](encoder_norm/README.md) | 18 | 18 | 1586 | 365 |
+| [动作投影、Euler 更新和反归一化](action_tail/README.md) | 52 | 20 | 1554 | 313 |
+| [图像预处理和 Patch 投影](image/README.md) | 13 | 2 | 1543 | 300 |
+| [SigLIP、视觉投影和语言拼接](vision/README.md) | 300 | 110 | 1353 | 0 |
 
-动作专家每层的 QKV、O、Gate、Up、Down 均已使用自研内核。层外的动作输入和输出投影仍用 CANN。
+Gemma 单独保留 RMSNorm，实测比并入 QKV 更快，但单项整图收益随捕图顺序波动。SigLIP 贡献最大，单项回放中位数从 19.097 降至 18.225 ms。FC2 按 1456、1456、1440 分段累加以匹配当前 CANN 的舍入。
 
-## 替换顺序
+## 图内耗时分布
 
-| 顺序 | 对应调用 | 实现与验证重点 |
-|---|---:|---|
-| 1. Gemma 注意力前 RMSNorm | 18 | 对照独立实现与 QKV 输入侧融合。首层直接读取观测，其余层读取 Down 已更新的残差。注意跨列归约和 BF16 舍入。 |
-| 2. SigLIP 注意力两侧 | 162 | 81 次 Q/K/V 投影合并为每层一次，保留偏置和补齐到 80 的头维度。另有 27 次 O 投影、27 次残差加和 27 次后续 LayerNorm。保持 CANN Attention 的输入布局。 |
-| 3. SigLIP MLP 和视觉输出 | 138 | 27 组 FC1、GELU、FC2、残差加、后续 LayerNorm，另有首层 LayerNorm、视觉投影和拼接。沿用补齐至 4352 的宽度，先融合 FC1 和 GELU。 |
-| 4. 动作输入输出和去噪更新 | 52 | 10 轮各有输入投影、输出投影、Cast、Mul、Sub。尝试将输出投影与 Euler 更新合并。最后两次反归一化运算只处理有效动作维度。 |
-| 5. 图像输入 | 13 | 合并布局转换、归一化和 Patch 分块，再处理投影、偏置和位置嵌入。核对像素顺序及各次类型转换的舍入。 |
+第 23 帧包含 512 个图像位置和 154 个语言位置。[按模块统计](integrated/inventory.csv)和[逐算子统计](integrated/operators.csv)来自一次单帧采样。内核累计耗时与整图计时分别统计。
 
-以上数字按当前 trace 分摊，每次调用只计一次。相邻步骤可以共享归一化或残差处理。动作专家前置 AdaRMSNorm 已是自研，后续可单独评估与 QKV 合并，不影响 CANN 覆盖率。
+| 模块 | 自研调用 | 自研 ms | CANN Attention 调用 | Attention ms |
+|---|---:|---:|---:|---:|
+| 图像入口 | 2 | 0.035 | 0 | 0.000 |
+| SigLIP 和视觉投影 | 110 | 1.935 | 27 | 0.320 |
+| Gemma 2B | 87 | 6.940 | 17 | 0.524 |
+| 动作专家及输入输出 | 930 | 5.283 | 180 | 3.150 |
+| 合计 | 1129 | 14.193 | 224 | 3.994 |
 
-每步比较同输入、同噪声的完整图，报告输出差异、调用次数、中位数和 P95。性能下降时保留较快路径并记录原因。复查覆盖率可在本目录运行 `python cann_inventory.py <单帧 trace 目录>`。若替换了阶段首个算子，同步更新脚本的阶段边界及内核识别规则。
+覆盖范围只计算预热后的设备图。模型加载、权重重排、分词、语言嵌入、捕图和主机操作不在清单内。三相机保留原 SigLIP，其他动作长度保留部分 CANN 运算。Gemma 观测长度超出 513～1024 时，RMSNorm、O 和 Down 回退。更换硬件、精度、模型或 CANN 版本后应重新验证。
+
+## 验证边界
+
+- 总开关两种设置下，分词结果、动作文件及第 23 帧原始参考输出均与仓库基线逐字节一致。
+- [三相机检查](check_three_views.py)使用第 0、23、213 帧，将腕部图像镜像作为第三路。两种设置的原始输出和动作逐字节一致。此项仅检查回退路径，不代表真实三相机任务成功率。
+- 这些实验没有运行仿真闭环或真实机器人。共享卡上的小幅差异应结合多轮结果判断。
+- 扩展回归首轮 187 项通过，18 项因缺少 910B4 专用库而失败，来自 `test_npu_decode_attention.py` 和 `test_npu_decoder_int8.py`。当前机器只有 950DT。排除这 18 项后复测 187 项通过。开启融合后另跑 π0.5 模型测试，4 项通过。
+
+## 复测
+
+在仓库根目录按[基线环境](README.md)准备依赖、权重、分词器和数据，并选择可见卡。以下命令生成新的输出目录。配对脚本的阶段参数只用于实验，服务入口仍只有一个总开关。
+
+```bash
+set -e
+D="$PWD/benchmarks/pi05_950"
+mkdir -p "$D/runtime"
+R=$(mktemp -d "$D/runtime/retest.XXXXXXXX")
+args=(--checkpoint "$FLASH_RT_PI05_CKPT" --data "$D/runtime/data")
+bash scripts/npu/build_950.sh
+export FLASHRT_NPU_FUSED_OPS=1
+python "$D/paired_fusions.py" all "${args[@]}" --out "$R/all"
+python "$D/paired_fusions.py" all --new-first "${args[@]}" --out "$R/reverse"
+for mode in 0 1; do
+    FLASHRT_NPU_FUSED_OPS=$mode python "$D/measure.py" "${args[@]}" \
+        --out "$R/$mode" --profile "$R/$mode/trace"
+    python "$D/summarize_trace.py" --profile "$R/$mode/trace" --out "$R/$mode"
+    for f in tokens.json actions.npy raw_reference.npy; do
+        cmp "$D/baseline/$f" "$R/$mode/$f"
+    done
+done
+python "$D/cann_inventory.py" "$R/1/trace"
+python "$D/check_three_views.py" "${args[@]}"
+```

@@ -1,0 +1,27 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,_ZN10encoder_gu14encoder_gu_950ILi112ELb1ELb1EEEvPhS1_S1_ii,17,4.06505,22.352
+kernel,FusedInferAttentionScore,224,3.99367,21.959
+kernel,_ZN12encoder_down16encoder_down_950ILi176ELi256ELi64ELi128ELi4EEEvPhS1_S1_S1_i,17,1.93728,10.652
+kernel,_ZN10action_ada17action_ada_gu_950ILi6ELi4EEEvPhS1_S1_S1_S1_S1_S1_S1_S1_,180,1.74839,9.613
+kernel,_ZN11action_down10down_splitILi8ELb0EEEvPhS1_S1_S1_ii,180,1.17951,6.485
+kernel,_ZN10action_qkv14action_qkv_950ILi64ELi128EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.91509,5.032
+kernel,_ZN10action_out14action_out_950ILi32ELi256ELi128EEEvPhS1_S1_,180,0.89474,4.92
+kernel,_ZN6vision19vision_residual_950ILNS_2OpE3ELi4352EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_,27,0.64204,3.53
+kernel,_ZN6vision14vision_fc1_950EPhS0_S0_S0_,27,0.49986,2.748
+kernel,_ZN6vision14vision_qkv_950EPhS0_S0_S0_,27,0.49108,2.7
+kernel,_ZN11encoder_qkv14encoder_cv_950ILi112EEEvPhS1_S1_S1_S1_S1_S1_ii,18,0.48986,2.693
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb1EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.4651,2.557
+kernel,_ZN11encoder_out15encoder_out_950ILi176ELi256ELi128ELi4EEEvPhS1_S1_S1_S1_S1_S1_i,17,0.35994,1.979
+kernel,_ZN6vision19vision_residual_950ILNS_2OpE1ELi1280EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_,27,0.28809,1.584
+kernel,_Z15encoder_rms_950PhS_S_i,18,0.08766,0.482
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb0EEEvPhS1_S1_S1_S1_S1_S1_i,10,0.03041,0.167
+kernel,_ZN8image95015image_embed_950ILi128EEEvPhS1_S1_S1_S1_,1,0.03024,0.166
+kernel,_ZN11action_tail17action_update_950ILb0ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f,9,0.02401,0.132
+kernel,_ZN11action_tail16action_input_950EPhS0_S0_S0_,10,0.02284,0.126
+kernel,_ZN6vision18vision_project_950EPhS0_S0_S0_S0_i,1,0.00992,0.055
+kernel,_ZN8image95014image_pack_950EPhS0_S0_S0_,1,0.0047,0.026
+kernel,_ZN6vision15vision_norm_950EPhS0_S0_S0_,1,0.0042,0.023
+kernel,_ZN11action_tail17action_update_950ILb1ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f,1,0.0032,0.018
+encoder_sequence,"Gate, Up and GeGLU",17,4.06505,22.352
+encoder_sequence,MLP Down and residual,17,1.93728,10.652
+encoder_sequence,QKV mixed projection and rotary,18,0.48986,2.693

@@ -1,0 +1,8 @@
+stage,kind,calls,ms
+image,custom,2,0.034949
+vision,custom,110,1.935188
+vision,attention,27,0.319982
+gemma,custom,87,6.939788
+gemma,attention,17,0.523895
+action,custom,930,5.283292
+action,attention,180,3.149795

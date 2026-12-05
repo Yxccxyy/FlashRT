@@ -23,6 +23,20 @@ export FLASHRT_NPU_FUSED_OPS=1
 Set `FLASHRT_NPU_FUSED_OPS` before loading the model. The default `0` keeps
 the standard 950DT BF16 path. Value `1` enables the full set together.
 
+The [950DT trace and paired replay report](../benchmarks/pi05_950/cann_plan.md)
+covers batch 1, two cameras, BF16, 50 actions and 10 denoising steps. In the
+measured graph only Attention uses stock CANN operators. Setup, tokenization
+and graph capture are outside that count.
+
+- [Image input](../benchmarks/pi05_950/image/README.md) uses two kernels for
+  RGB normalization, patch packing, projection and positional embeddings
+  with two or three cameras.
+- [SigLIP](../benchmarks/pi05_950/vision/README.md) uses packed QKV, fused
+  residual and LayerNorm projections, FC1 with GELU, and a visual projection
+  that also copies the language prefix. This path requires two cameras.
+  Three cameras retain the original SigLIP implementation.
+- [Pre-attention RMSNorm](../benchmarks/pi05_950/encoder_norm/README.md)
+  uses a separate Vector kernel for 513 to 1024 observation positions.
 - The observation encoder packs QKV weights into per-head NZ panels at load
   time. One mixed Cube/Vector kernel projects QKV, applies RoPE and writes
   the KV prefix.
@@ -37,6 +51,9 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   and [Down](../benchmarks/pi05_950/encoder_down/README.md) measurements.
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
+- At horizon 50, [action input and output](../benchmarks/pi05_950/action_tail/README.md)
+  use a packed input projection and a combined velocity projection and Euler
+  update. The last update can also write the seven denormalized action channels.
 - With an action horizon of 50, the graph decoder packs matching rotary
   channels together at load time. One kernel projects Q/K/V, rotates Q/K
   and writes the action suffix of the KV cache. Attention still uses CANN.
@@ -63,7 +80,7 @@ Rebuild the library when upgrading. The loader checks the target and ABI of
 set `FLASHRT_NPU_BUILD_DIR` when building and point `FLASHRT_NPU_LIBRARY_950`
 at the resulting file when running.
 
-See the [full on/off comparison](../benchmarks/pi05_950/README.md#整组融合复测)
+See the [full on/off comparison](../benchmarks/pi05_950/cann_plan.md)
 for reproduction commands. The [AdaRMS](../benchmarks/pi05_950/gated_ada/README.md),
 [decoder RoPE](../benchmarks/pi05_950/decoder_rope/README.md),
 [encoder QKV](../benchmarks/pi05_950/encoder_qkv/README.md) and

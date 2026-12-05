@@ -1,0 +1,154 @@
+{
+  "metadata": {
+    "commit": "8c0ac5ee8f70af90ebbc67a23249ae6e7b53c54b",
+    "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "card": "0",
+    "device": "Ascend950DT_9582",
+    "torch": "2.10.0+cpu",
+    "torch_npu": "2.10.0.post7",
+    "cann": "/home/y00934487/CANN_920/cann-9.2.2",
+    "checkpoint": "/home/y00934487/codes/NGC/FlashRT/.pi05_assets/lerobot_pi05_libero_v044",
+    "data_sha256": "1dff46a888aac51da3c4fedb6c6fe596df16f8cba47dd10d0e0c0ca565fd1d65",
+    "episode": {
+      "episode_index": 0,
+      "tasks": [
+        "put the white mug on the left plate and put the yellow and white mug on the right plate"
+      ],
+      "length": 214
+    },
+    "load_ms": 3835.134070002823,
+    "seed": 17,
+    "batch": 1,
+    "steps": 10,
+    "horizon": 50,
+    "precision": "bf16",
+    "gated_ada": "GatedAdaRms950",
+    "gated_ada_library_sha256": "139a840767bcb60f13d8312d45a3629427e8549ba7444da1b19944767e5f303d",
+    "fused_ops": true,
+    "encoder_norm": "EncoderNorm950",
+    "action_tail": "ActionTail950",
+    "vision.native": "VisionTower",
+    "image_input": "Image950",
+    "action_gu": "ActionAdaGU950",
+    "action_down": "ActionDown950",
+    "encoder_mlp": "EncoderGU950",
+    "encoder_out": "EncoderOut950",
+    "encoder_down": "EncoderDown950",
+    "encoder_projection": "EncoderCV950",
+    "action_out": "ActionOut950",
+    "action_qkv": "ActionQKV950",
+    "decoder_rope": "ActionQKV950",
+    "decoder_rope_library_sha256": "139a840767bcb60f13d8312d45a3629427e8549ba7444da1b19944767e5f303d"
+  },
+  "phases": {
+    "first": {
+      "n": 214,
+      "lengths": {
+        "156": 18,
+        "155": 48,
+        "154": 67,
+        "153": 47,
+        "152": 34
+      },
+      "captures": 5,
+      "loads": 1,
+      "total_ms": 6716.693660011515,
+      "predict_ms": {
+        "p50": 18.892520005465485,
+        "p95": 19.731251998018706,
+        "max": 1090.7790700002806
+      },
+      "token_ms": {
+        "p50": 0.1762349929776974,
+        "p95": 0.3078824971453286,
+        "max": 93.53519999422133
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 92.07843001058791
+      },
+      "replay_ms": {
+        "p50": 18.219106674194336,
+        "p95": 18.24641857147217,
+        "max": 19.567384719848633
+      }
+    },
+    "warm": {
+      "n": 214,
+      "lengths": {
+        "156": 18,
+        "155": 48,
+        "154": 67,
+        "153": 47,
+        "152": 34
+      },
+      "captures": 0,
+      "loads": 0,
+      "total_ms": 4065.356429942767,
+      "predict_ms": {
+        "p50": 18.86228499643039,
+        "p95": 19.145397997635882,
+        "max": 25.53092999733053
+      },
+      "token_ms": {
+        "p50": 0.17085000581573695,
+        "p95": 0.19458149836282246,
+        "max": 0.21068999194540083
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "replay_ms": {
+        "p50": 18.219358444213867,
+        "p95": 18.24244041442871,
+        "max": 18.26108169555664
+      }
+    },
+    "fixed": {
+      "n": 100,
+      "lengths": {
+        "156": 100
+      },
+      "captures": 0,
+      "loads": 0,
+      "total_ms": 1849.4799300387967,
+      "predict_ms": {
+        "p50": 18.447264999849722,
+        "p95": 18.514477503777016,
+        "max": 21.29641000647098
+      },
+      "token_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.19577000057324767
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "replay_ms": {
+        "p50": 18.23896884918213,
+        "p95": 18.254872035980224,
+        "max": 18.272109985351562
+      }
+    }
+  },
+  "repeat_max_abs_diff": 0.0,
+  "first_request": {
+    "phase": "first",
+    "frame": 0,
+    "length": 156,
+    "predict_ms": 1090.7790700002806,
+    "replay_ms": 19.567384719848633,
+    "token_ms": 93.53519999422133,
+    "token_ms_calls": 1,
+    "sp_load_ms": 92.07843001058791,
+    "sp_load_ms_calls": 1,
+    "capture_ms": 840.2264100004686,
+    "capture_ms_calls": 1
+  }
+}
