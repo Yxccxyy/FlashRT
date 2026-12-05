@@ -107,6 +107,8 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     new = model.pipeline
     # Historical comparisons retain the projection paths they originally measured.
     if compare_latest is None:
+        new.wb = dict(new.wb)
+        new.wb.pop("action_tail", None)
         new.wfe = dict(new.wfe)
         new.wfe.pop("encoder_norm", None)
     if not compare_encoder_out and compare_latest is None:

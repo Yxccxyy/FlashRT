@@ -12,7 +12,12 @@ import paired_replay
 
 def configure(old, new, stage):
     old.wfe = dict(new.wfe)
+    new.wb = dict(new.wb)
     old.wb = dict(new.wb)
+    if stage == "norm":
+        new.wb.pop("action_tail", None)
+    if stage in ("norm", "action"):
+        old.wb.pop("action_tail", None)
     if stage == "norm":
         old.wfe.pop("encoder_norm")
 
@@ -36,7 +41,7 @@ def profile(out, old, new, prompt, frame):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("stage", choices=["norm"])
+    parser.add_argument("stage", choices=["norm", "action"])
     args, remaining = parser.parse_known_args()
     paired_replay.main(__doc__, profile=profile, keep_action_qkv=True, keep_action_out=True,
                        compare_latest=lambda old, new: configure(old, new, args.stage), argv=remaining)

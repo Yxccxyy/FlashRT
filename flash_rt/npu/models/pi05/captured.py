@@ -83,6 +83,8 @@ class _CapturedRunner:
                                device="npu")
         self._graph = None
         self.native = None
+        self.action_tail = wb.get("action_tail")
+        self.robot_params = None
         self.norm_stats = norm_stats
         self.mean_std_actions = mean_std_actions
         self.clip_quantile_actions = clip_quantile_actions
@@ -107,6 +109,10 @@ class _CapturedRunner:
                 high = torch.tensor(actions["q99"][:7], device="npu", dtype=torch.float32)
                 self.action_offset = low
                 self.action_scale = high - low + 1e-6
+            if self.action_tail is not None and (mean_std_actions or not clip_quantile_actions):
+                from flash_rt.npu.core.action_tail import robot_parameters
+                self.robot_params = robot_parameters(self.action_scale, self.action_offset,
+                                                     mean_std_actions, self.robot)
 
     # -- static prefix length used by the captured graph -----------------
     @property
@@ -152,8 +158,11 @@ class _CapturedRunner:
             else:
                 npu_fast.fill_kv_prefix(cache, self.kbufs, self.vbufs, plen)
         for s in range(self.num_steps):
-            act = F.linear(x_t, self.wb["action_in_proj.weight"],
-                           self.wb["action_in_proj.bias"])
+            if self.action_tail is not None:
+                act = self.action_tail.input(x_t)
+            else:
+                act = F.linear(x_t, self.wb["action_in_proj.weight"],
+                               self.wb["action_in_proj.bias"])
             if fast and self.decoder_int8 is not None:
                 attn, mlp, top = self.styles
                 out = npu_fast.decoder_step_int8(
@@ -171,7 +180,12 @@ class _CapturedRunner:
             else:
                 out = npu_pl._decoder_step(act, cache, self.conds[s], self.wb,
                                            plen, self.chunk)
-            if self.euler_kernel is not None:
+            if self.action_tail is not None:
+                final = s == self.num_steps - 1
+                x_t = self.action_tail.update(out, x_t, 1.0 / self.num_steps,
+                                              self.out if final else None,
+                                              self.robot_params if final else None)
+            elif self.euler_kernel is not None:
                 import torch_npu
                 # F.linear with this mixed bias dtype returns the native
                 # BF16 biased result promoted to FP32. Keep that conversion
@@ -183,8 +197,9 @@ class _CapturedRunner:
                 v = linear(out, self.wb["action_out_proj.weight"],
                            self.wb["action_out_proj.bias"])
                 x_t = x_t - (1.0 / self.num_steps) * v.float()
-        self.out.copy_(x_t)
-        if self.norm_stats is not None:
+        if self.action_tail is None:
+            self.out.copy_(x_t)
+        if self.norm_stats is not None and self.robot_params is None:
             action = self.out[:, :7]
             if not self.mean_std_actions:
                 if self.clip_quantile_actions:
