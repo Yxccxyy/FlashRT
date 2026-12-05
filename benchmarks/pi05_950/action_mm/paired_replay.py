@@ -108,6 +108,9 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     # Historical comparisons retain the projection paths they originally measured.
     if compare_latest is None:
         new.wb = dict(new.wb)
+        if "vision.native" in new.wb:
+            from flash_rt.npu.models.pi05.vision_950 import restore_vision_
+            restore_vision_(new.wb)
         new._image_patches = None
         new.wb.pop("action_tail", None)
         new.wfe = dict(new.wfe)

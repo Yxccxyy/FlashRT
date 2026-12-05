@@ -800,14 +800,13 @@ def attention_flash(q, k, v, nh: int, nkv: int, scale=None) -> torch.Tensor:
 
 
 def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_tokens=None,
-                     full_attention=attention_flash):
-    """SigLIP vision tower with fused LayerNorms.
+                     full_attention=attention_flash, lang=None):
+    """Return visual tokens, optionally followed by the language prefix.
 
-    ``npu_layer_norm_eval`` (the natural fit) is an aclop operator and cannot
-    be captured, so each LayerNorm runs as ``npu_add_layer_norm(x, zeros,
-    gamma, beta, eps)[0]`` — same plain-LN result (fp32 gamma/beta, measured
-    cos 1.0) but one capturable aclnn node instead of the ~7-op manual fp32
-    chain. ``zeros`` is a persistent (S, VIS_D) bf16 zero tensor."""
+    The native two-view path appends language while projecting vision.
+    The CANN path uses AddLayerNorm with a persistent zero input because
+    npu_layer_norm_eval cannot be captured in this graph.
+    """
     import torch_npu
     nv = images.shape[0]
     vp = _VP
@@ -828,6 +827,9 @@ def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_t
         x = torch.matmul(tokens.reshape(-1, 588), pe_w.reshape(VIS_D, -1).t())
         x = (x + pe_b).reshape(nv, VIS_TOKENS_PER_VIEW, VIS_D).to(w_dtype)
         x = x + w[f"{vp}.embeddings.position_embedding.weight"].unsqueeze(0)
+
+    if "vision.native" in w:
+        return w["vision.native"](x, full_attention, lang)
 
     def ln(xn, lw, lb):
         # npu_add_layer_norm: bf16 x1/x2 with matching-dtype gamma/beta
@@ -866,7 +868,8 @@ def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_t
     x = ln(x, w[f"{vp}.post_layernorm.weight"],
            w[f"{vp}.post_layernorm.bias"])
     x = linear(x, w[f"{_MP}.weight"], w[f"{_MP}.bias"])
-    return x.reshape(nv * VIS_TOKENS_PER_VIEW, ENC_D)
+    vis = x.reshape(nv * VIS_TOKENS_PER_VIEW, ENC_D)
+    return vis if lang is None else torch.cat([vis, lang], dim=0)
 
 
 def decoder_step_int8(x_t, kbufs, vbufs, style_attn, style_mlp, style_top,

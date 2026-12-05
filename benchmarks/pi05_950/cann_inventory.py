@@ -6,6 +6,15 @@ from pathlib import Path
 import sys
 
 
+CUSTOM = (
+    "image_pack_950", "image_embed_950", "vision_norm_950", "vision_qkv_950",
+    "vision_residual_950", "vision_fc1_950", "vision_project_950", "encoder_rms_950",
+    "encoder_cv_950", "encoder_gu_950", "encoder_down_950", "encoder_out_950",
+    "gated_ada_950", "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
+    "action_input_950", "action_update_950", "action_gu_950", "action_out_950", "down_split",
+)
+
+
 def inventory(root):
     path, = root.rglob("kernel_details.csv")
     with path.open() as f:
@@ -15,7 +24,7 @@ def inventory(root):
     for r in rows:
         name = r["Name"]
         shape = r["Input Shapes"].strip('"')
-        if stage == "image" and name == "AddLayerNorm":
+        if stage == "image" and (name == "AddLayerNorm" or "vision_norm_950" in name):
             stage = "vision"
         if stage == "vision" and (name == "RmsNorm" or "encoder_rms_950" in name):
             stage = "gemma"
@@ -23,9 +32,7 @@ def inventory(root):
             stage = "action"
         if "FusedInferAttentionScore" in name:
             kind = "attention"
-        elif any(k in name for k in ("encoder_rms_950", "encoder_cv_950", "encoder_gu_950", "encoder_down_950", "encoder_out_950", "gated_ada_950",
-                                      "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
-                                      "image_pack_950", "image_embed_950", "action_input_950", "action_update_950", "action_gu_950", "action_out_950", "down_split")):
+        elif any(k in name for k in CUSTOM):
             kind = "custom"
         elif name.startswith("aclnn") or name in ("AddLayerNorm", "RmsNorm"):
             kind = "cann_mm" if "MatMul" in name else "cann_other"

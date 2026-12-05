@@ -135,9 +135,8 @@ class _CapturedRunner:
             else:
                 self.imgs.copy_((self.raw_images.permute(0, 3, 1, 2).float() / 127.5 - 1.0)
                                 .to(torch.bfloat16))
-        vis = npu_fast.vision_tower_opt(self.imgs, self.wb, self.z, patch_tokens,
-                                        self.full_attention)
-        pref = torch.cat([vis, self.lang], dim=0)
+        pref = npu_fast.vision_tower_opt(self.imgs, self.wb, self.z, patch_tokens,
+                                         self.full_attention, lang=self.lang)
         if self.wfe is not None:
             project = self._project_prefix if self.prefix_projection is not None else None
             cache = npu_fast.encoder_pass_opt(pref, self.wfe,
