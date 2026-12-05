@@ -282,6 +282,39 @@ def pack_encoder_qkv_(weights: dict) -> None:
             del weights[name]
 
 
+def encoder_gu_weight(gate, up):
+    """Pack [out, K] projections as [column tile, Gate/Up, K/16, N, 16]."""
+    if (gate.shape != (16384, 2048) or up.shape != gate.shape or
+            gate.dtype != torch.bfloat16 or up.dtype != gate.dtype or up.device != gate.device):
+        raise ValueError("expected two BF16 [16384,2048] weights on the same device")
+    def panels(w):
+        return w.reshape(64, 256, 128, 16).transpose(1, 2)
+    return torch.stack((panels(gate), panels(up)), dim=1).contiguous()
+
+
+class EncoderMLP950:
+    """Existing encoder mlp.native hook. Preserve residual math and CANN Down."""
+    def __init__(self, kernel, weights, prefix):
+        self.kernel = kernel
+        self.panels = encoder_gu_weight(weights[prefix + ".gate_proj.weight"],
+                                        weights[prefix + ".up_proj.weight"])
+        self.down = weights[prefix + ".down_proj.weight"]
+
+    def __call__(self, x, other, gamma):
+        import torch_npu
+        xn, _, residual = torch_npu.npu_add_rms_norm(x, other, gamma, EPS)
+        return linear(self.kernel(xn, self.panels), self.down), residual.to(torch.bfloat16)
+
+
+def pack_encoder_mlp_(weights, kernel):
+    """Pack before shallow serving overlays retain the original allocations."""
+    # The final encoder layer exits after writing KV in the 950DT graph.
+    for i in range(ENC_L - 1):
+        prefix = f"{_EP}.{i}.mlp"
+        weights[prefix + ".native"] = EncoderMLP950(kernel, weights, prefix)
+        del weights[prefix + ".gate_proj.weight"], weights[prefix + ".up_proj.weight"]
+
+
 def make_encoder_opt_weights(wb: dict) -> dict:
     """Overlay with per-encoder-layer bf16 gamma=(1+w) for the fused norm
     ops (reference rms multiplies by (1+w); npu_rms_norm expects gamma)."""

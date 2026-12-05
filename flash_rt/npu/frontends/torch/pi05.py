@@ -104,8 +104,9 @@ class Pi05TorchFrontendNpu:
             from flash_rt.npu.models.pi05.attention import fused_infer_attention
             self._encoder_rope = self._euler_kernel = self._image_patches = None
             if self._fused_ops:
-                from flash_rt.npu.core.native_kernels import DecoderRope950, EncoderCV950, GatedAdaRms950
+                from flash_rt.npu.core.native_kernels import DecoderRope950, EncoderCV950, EncoderGU950, GatedAdaRms950
                 self._prefix_projection = EncoderCV950()
+                encoder_gu = EncoderGU950()
                 self._decoder_rope = DecoderRope950()
                 self._ada_kernel = GatedAdaRms950()
             else:
@@ -148,6 +149,7 @@ class Pi05TorchFrontendNpu:
         # retain the original allocations. CPU reference weights stay separate.
         if self._fused_ops:
             npu_fast.pack_encoder_qkv_(self.wb)
+            npu_fast.pack_encoder_mlp_(self.wb, encoder_gu)
         self.wfast = npu_fast.make_fast_weights(self.wb)
         self.styles = npu_fast.make_styles_opt(self.wb, self.conds)
         self.wfe = npu_fast.make_encoder_opt_weights(self.wb)

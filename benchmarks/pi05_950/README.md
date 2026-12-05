@@ -6,7 +6,9 @@
 
 后续实验见[分词器常驻](tokenizer/README.md)、[门控残差与 AdaRMSNorm 融合](gated_ada/README.md)、[动作专家 QKV、RoPE 与 KV 写入融合](decoder_rope/README.md)、[观测 QKV 投影与前缀写入](encoder_qkv/README.md)和[观测 QKV 的 Cube 与 Vector 并行](encoder_cv/README.md)。
 
-当前 950DT 的 π0.5 BF16 推理只使用一个融合开关。启用时设置 `FLASHRT_NPU_FUSED_OPS=1`，默认值为 `0`。切换后重新加载模型。各阶段报告保留当时的对照数据，当前版本的完整对比见[整组融合复测](#整组融合复测)。
+当前 950DT 的 π0.5 BF16 推理只使用一个融合开关。启用时设置 `FLASHRT_NPU_FUSED_OPS=1`，默认值为 `0`。切换后重新加载模型。各阶段报告保留当时的对照数据，[整组融合复测](#整组融合复测)记录了加入 Gate 和 Up 融合之前的结果。
+
+[观测编码器 Gate、Up 与 GeGLU 融合](encoder_gu/README.md)已纳入总开关。重新编译 950 库并加载模型后生效。第 23 帧的内核数由 2211 降至 2160。
 
 ## 后续优化用哪组数字对照
 
@@ -65,7 +67,7 @@ python -m pytest -q tests/test_npu_contracts.py tests/test_npu_frontend_contract
 
 ## 整组融合复测
 
-先按上节准备设备、数据、权重和环境变量。在当前版本中，`0` 使用常规实现，`1` 同时启用观测编码器的 Cube 与 Vector 混合投影、动作专家的 RoPE 与 KV 写入，以及门控残差与 AdaRMSNorm 融合。两组都保留分词器常驻。旧的单算子开关已移除。
+先按上节准备设备、数据、权重和环境变量。在本节测量的历史版本中，`0` 使用常规实现，`1` 同时启用观测编码器的 Cube 与 Vector 混合投影、动作专家的 RoPE 与 KV 写入，以及门控残差与 AdaRMSNorm 融合。两组都保留分词器常驻。旧的单算子开关已移除。
 
 2026-12-05 在 950DT 的 6 号卡上分别关闭、开启各测一次。B=1，双相机，10 轮去噪。下表取 LIBERO 连续 214 帧第二遍的耗时，单位 ms。内核数来自计时后单独采集的第 23 帧。
 

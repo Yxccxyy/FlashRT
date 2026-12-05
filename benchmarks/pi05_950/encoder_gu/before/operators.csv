@@ -1,0 +1,24 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,MatMul/Addmm,972,13.90065,62.328
+kernel,FusedInferAttentionScore,224,3.97066,17.804
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb1EEEvPhS1_S1_S1_S1_S1_S1_i,360,0.93956,4.213
+kernel,GeGLU,180,0.80671,3.617
+kernel,GELU,44,0.54284,2.434
+kernel,_ZN11encoder_qkv14encoder_cv_950ILi112EEEvPhS1_S1_S1_S1_S1_S1_ii,18,0.49556,2.222
+kernel,_ZN12decoder_rope16decoder_rope_950EPhS0_S0_S0_S0_S0_ii,180,0.4051,1.816
+kernel,AddLayerNorm,55,0.37359,1.675
+kernel,Mul,28,0.27323,1.225
+kernel,Add,74,0.23849,1.069
+kernel,RmsNorm,18,0.11635,0.522
+kernel,aclnnAddRmsNorm_AddRmsNorm_AddRmsNorm,17,0.11378,0.51
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb0EEEvPhS1_S1_S1_S1_S1_S1_i,10,0.03038,0.136
+kernel,Cast,14,0.02959,0.133
+kernel,aclnnSub_SubAiCore_Sub,10,0.02797,0.125
+kernel,aclnnInplaceCopy_TransposeAiCore_Transpose,3,0.01948,0.087
+kernel,aclnnDivs_RealDivAiCore_RealDiv,1,0.00731,0.033
+kernel,aclnnCat_ConcatD_ConcatD,1,0.00539,0.024
+kernel,aclnnInplaceCopy_TensorMoveAiCore_TensorMove,1,0.00326,0.015
+kernel,aclnnSubs_SubAiCore_Sub,1,0.00253,0.011
+encoder_sequence,"Gate, Up and GeGLU",17,4.38778,19.674
+encoder_sequence,MLP Down,17,2.0207,9.06
+encoder_sequence,QKV mixed projection and rotary,18,0.49556,2.222

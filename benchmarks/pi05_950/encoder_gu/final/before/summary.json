@@ -1,0 +1,143 @@
+{
+  "metadata": {
+    "commit": "c776f88af8dcef760c8e3e40c92f240b89395f0d",
+    "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "card": "1",
+    "device": "Ascend950DT_9582",
+    "torch": "2.10.0+cpu",
+    "torch_npu": "2.10.0.post7",
+    "cann": "/home/y00934487/CANN_920/cann-9.2.2",
+    "checkpoint": "/home/y00934487/codes/NGC/FlashRT/workspace/FlashRT/benchmarks/pi05_950/../../../../.pi05_assets/lerobot_pi05_libero_v044",
+    "data_sha256": "1dff46a888aac51da3c4fedb6c6fe596df16f8cba47dd10d0e0c0ca565fd1d65",
+    "episode": {
+      "episode_index": 0,
+      "tasks": [
+        "put the white mug on the left plate and put the yellow and white mug on the right plate"
+      ],
+      "length": 214
+    },
+    "load_ms": 13908.043970004655,
+    "seed": 17,
+    "batch": 1,
+    "steps": 10,
+    "horizon": 50,
+    "precision": "bf16",
+    "gated_ada": "GatedAdaRms950",
+    "gated_ada_library_sha256": "98567ce2ababf505b31fa05b26a2c6d18e6ccd6354715a05b7f3eee0f7d51010",
+    "fused_ops": true,
+    "encoder_projection": "EncoderCV950",
+    "decoder_rope": "DecoderRope950",
+    "decoder_rope_library_sha256": "98567ce2ababf505b31fa05b26a2c6d18e6ccd6354715a05b7f3eee0f7d51010"
+  },
+  "phases": {
+    "first": {
+      "n": 214,
+      "lengths": {
+        "156": 18,
+        "155": 48,
+        "154": 67,
+        "153": 47,
+        "152": 34
+      },
+      "captures": 5,
+      "loads": 1,
+      "total_ms": 7933.8663600356085,
+      "predict_ms": {
+        "p50": 22.944584998185746,
+        "p95": 23.74041750372271,
+        "max": 1150.1774400021532
+      },
+      "token_ms": {
+        "p50": 0.1706650000414811,
+        "p95": 0.25591800476831844,
+        "max": 93.33958999923198
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 91.44732000277145
+      },
+      "replay_ms": {
+        "p50": 22.260766983032227,
+        "p95": 22.30678834915161,
+        "max": 27.25938606262207
+      }
+    },
+    "warm": {
+      "n": 214,
+      "lengths": {
+        "156": 18,
+        "155": 48,
+        "154": 67,
+        "153": 47,
+        "152": 34
+      },
+      "captures": 0,
+      "loads": 0,
+      "total_ms": 4912.801820057211,
+      "predict_ms": {
+        "p50": 22.945504999370314,
+        "p95": 23.049054500006605,
+        "max": 23.758290000841953
+      },
+      "token_ms": {
+        "p50": 0.17911500253831036,
+        "p95": 0.1937280027050292,
+        "max": 0.27318000502418727
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "replay_ms": {
+        "p50": 22.25858783721924,
+        "p95": 22.30351161956787,
+        "max": 22.70449447631836
+      }
+    },
+    "fixed": {
+      "n": 100,
+      "lengths": {
+        "156": 100
+      },
+      "captures": 0,
+      "loads": 0,
+      "total_ms": 2251.609950020793,
+      "predict_ms": {
+        "p50": 22.511914998176508,
+        "p95": 22.591177499270998,
+        "max": 23.15707999514416
+      },
+      "token_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.20478999795159325
+      },
+      "sp_load_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "replay_ms": {
+        "p50": 22.285544395446777,
+        "p95": 22.304870319366454,
+        "max": 22.326610565185547
+      }
+    }
+  },
+  "repeat_max_abs_diff": 0.0,
+  "first_request": {
+    "phase": "first",
+    "frame": 0,
+    "length": 156,
+    "predict_ms": 1150.1774400021532,
+    "replay_ms": 24.029027938842773,
+    "token_ms": 93.33958999923198,
+    "token_ms_calls": 1,
+    "sp_load_ms": 91.44732000277145,
+    "sp_load_ms_calls": 1,
+    "capture_ms": 892.9473099997267,
+    "capture_ms_calls": 1
+  }
+}

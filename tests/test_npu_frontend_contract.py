@@ -140,15 +140,15 @@ def test_950dt_bf16_loads_checkpoint_without_910b_kernels(monkeypatch, tmp_path)
         Pi05TorchFrontendNpu(tmp_path)
 
 
-def test_950dt_fused_ops_selects_all_three_kernels(monkeypatch, tmp_path):
+def test_950dt_fused_ops_selects_all_kernels(monkeypatch, tmp_path):
     from flash_rt.npu.core import device, native_kernels
 
     monkeypatch.setattr(device, "ensure_npu", lambda: None)
     monkeypatch.setattr(device, "device_name", lambda _: "Ascend950DT_9582")
     monkeypatch.setattr(torch, "npu", SimpleNamespace(current_device=lambda: 0), raising=False)
     monkeypatch.setenv("FLASHRT_NPU_FUSED_OPS", "1")
-    kernels = [Mock() for _ in range(3)]
-    for name, factory in zip(("EncoderCV950", "DecoderRope950", "GatedAdaRms950"), kernels):
+    kernels = [Mock() for _ in range(4)]
+    for name, factory in zip(("EncoderCV950", "EncoderGU950", "DecoderRope950", "GatedAdaRms950"), kernels):
         monkeypatch.setattr(native_kernels, name, factory)
     with pytest.raises(FileNotFoundError, match="model.safetensors"):
         Pi05TorchFrontendNpu(tmp_path)

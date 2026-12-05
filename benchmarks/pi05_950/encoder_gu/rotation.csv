@@ -1,0 +1,6 @@
+group,note,base_us,early_us,combined_us,base_repeat_us
+1,heavy concurrent load,971.499,365.114,357.637,978.914
+1,shared,257.789,254.077,254.891,257.771
+2,shared,257.041,248.054,249.317,257.677
+3,shared,257.169,242.499,243.586,257.665
+6,shared,257.108,239.647,240.904,257.678

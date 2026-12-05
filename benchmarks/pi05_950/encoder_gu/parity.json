@@ -1,0 +1,125 @@
+{
+  "layers": 1,
+  "card": "1",
+  "seed": 17,
+  "trials": 4,
+  "cases": [
+    {
+      "rows": 1,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 55,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 56,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 57,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 111,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 112,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 113,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 664,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 665,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 666,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 667,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 668,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    },
+    {
+      "rows": 899,
+      "tile_m": 112,
+      "blocks": 32,
+      "reuse": 1,
+      "early": 1,
+      "bitwise_equal": true,
+      "mismatches": []
+    }
+  ]
+}

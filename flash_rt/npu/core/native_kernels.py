@@ -137,6 +137,39 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
         return query
 
 
+def check_encoder_gu(x, weight):
+    import torch
+    if (x.ndim != 2 or x.shape[1] != 2048 or not 0 < x.shape[0] <= (2**31 - 1) // 16384
+            or x.device.type != "npu" or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+        raise ValueError("expected contiguous BF16 NPU input [rows,2048]")
+    if (weight.shape != (64, 2, 128, 256, 16) or weight.device != x.device
+            or weight.dtype != x.dtype or not weight.is_contiguous()):
+        raise ValueError("expected contiguous packed Gate/Up weights on the input device")
+
+
+class EncoderGU950(_Dispatch950, _NativeLibrary):
+    """Fused BF16 Gate/Up projections, tanh GELU and elementwise product."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_encoder_mlp
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 4 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, weight):
+        import torch
+        check_encoder_gu(x, weight)
+        out = x.new_empty((x.shape[0], 16384))
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
+                         weight.data_ptr(), out.data_ptr(), x.shape[0])
+        if rc:
+            raise RuntimeError(f"mixed Gate/Up launch rejected arguments ({rc})")
+        return out
+
+
 class GatedAdaRms(_NativeLibrary):
     """FP32 residual, BF16-rounded gated update, and shifted AdaRMS output."""
     def __init__(self):

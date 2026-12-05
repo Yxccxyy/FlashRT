@@ -58,3 +58,32 @@ def test_cv_rejects_invalid_launch_before_loading_library():
     for tile, blocks in ((0, 30), (48, 30), (112, 0), (112, 33)):
         with pytest.raises(ValueError, match="tile_m"):
             EncoderCV950(tile, blocks)
+
+
+def test_fused_mlp_preserves_down_and_residual_rounding(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    torch.manual_seed(7)
+    x, other = torch.randn(2, 3, 4).bfloat16()
+    gamma = torch.ones(4)
+    residual = x.float() + other.float()
+    xn = residual.bfloat16()
+    gate, up = torch.randn(2, 8, 4).bfloat16()
+    down = torch.randn(4, 8).bfloat16()
+
+    def add_norm(a, b, scale, eps):
+        assert a is x and b is other and scale is gamma and eps == fast.EPS
+        return xn, None, residual
+
+    def fused(hidden, panels):
+        assert hidden is xn and panels[0] is gate and panels[1] is up
+        return F.gelu(F.linear(hidden, gate), approximate="tanh") * F.linear(hidden, up)
+
+    monkeypatch.setitem(sys.modules, "torch_npu", SimpleNamespace(npu_add_rms_norm=add_norm))
+    monkeypatch.setattr(fast, "encoder_gu_weight", lambda g, u: (g, u))
+    mlp = fast.EncoderMLP950(fused, {"p.gate_proj.weight": gate, "p.up_proj.weight": up,
+                                    "p.down_proj.weight": down}, "p")
+    actual, saved = mlp(x, other, gamma)
+    assert torch.equal(actual, F.linear(fused(xn, (gate, up)), down))
+    assert saved.dtype == torch.bfloat16 and torch.equal(saved, residual.bfloat16())

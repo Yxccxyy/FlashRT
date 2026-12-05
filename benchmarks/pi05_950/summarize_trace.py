@@ -69,6 +69,21 @@ for i, op in enumerate(ops):
     encoder["QKV projection"].append(sum(durations[start:middle]))
     encoder["QKV rotary and casts"].append(sum(durations[middle:end]))
 
+# Anchor at the encoder residual norm and include Down in both comparisons.
+for i, row in enumerate(rows):
+    if "AddRmsNorm" not in row["Name"] or i + 2 >= len(rows):
+        continue
+    start = i + 1
+    if "encoder_gu_950" in ops[start]:
+        down = start + 1
+    elif ops[start:start+4] == ["MatMul/Addmm", "MatMul/Addmm", "GELU", "Mul"]:
+        down = start + 4
+    else:
+        continue
+    if down < len(ops) and ops[down] == "MatMul/Addmm":
+        encoder["Gate, Up and GeGLU"].append(sum(durations[start:down]))
+        encoder["MLP Down"].append(durations[down])
+
 with (args.out / "operators.csv").open("w", newline="") as f:
     writer = csv.writer(f, lineterminator="\n")
     writer.writerow(["scope", "name", "count", "sum_ms", "pct_kernel_time"])
