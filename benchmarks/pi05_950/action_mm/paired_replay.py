@@ -79,10 +79,11 @@ def restore_action_qkv(weights, fast):
 
 def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
          keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False,
-         compare_encoder_out=False, argv=None):
+         compare_encoder_out=False, compare_latest=None, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
+    parser.add_argument("--new-first", action="store_true", help="Reverse capture and alternating replay order")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -105,8 +106,10 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 num_steps=10, num_views=2)
     new = model.pipeline
     # Historical comparisons retain the projection paths they originally measured.
-    if not compare_encoder_out:
+    if compare_latest is None:
         new.wfe = dict(new.wfe)
+        new.wfe.pop("encoder_norm", None)
+    if not compare_encoder_out and compare_latest is None:
         restore_encoder_out(new.wfe, fast)
         if not compare_encoder_down:
             restore_encoder_down(new.wfe, fast)
@@ -122,6 +125,8 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     # Only the projection being measured changes between paths.
     old = copy.copy(new)
     old._runners, old._lat, old.wfast = {}, [], dict(new.wfast)
+    if compare_latest is not None:
+        compare_latest(old, new)
     if compare_encoder_out:
         old.wfe = dict(new.wfe)
         restore_encoder_out(old.wfe, fast)
@@ -147,7 +152,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
         for i, (obs, state) in enumerate(frames):
             noise = rng.standard_normal((50, 32), dtype=np.float32)
             order = [("old", old), ("new", new)]
-            if i % 2:
+            if bool(i % 2) != args.new_first:
                 order.reverse()
             row = dict(frame=i, first=order[0][0])
             outputs = []
@@ -168,7 +173,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
         writer.writeheader()
         writer.writerows(records)
     summary = dict(card=os.environ["ASCEND_RT_VISIBLE_DEVICES"], frames=len(records),
-                   bitwise_equal=True, faster=sum(r["saved"] > 0 for r in records))
+                   bitwise_equal=True, new_first=args.new_first, faster=sum(r["saved"] > 0 for r in records))
     for key in ("old", "new", "saved"):
         summary[key + "_ms"] = dict(zip(("p05", "p50", "p95", "max"),
                                         np.percentile([r[key] for r in records], [5, 50, 95, 100]).tolist()))

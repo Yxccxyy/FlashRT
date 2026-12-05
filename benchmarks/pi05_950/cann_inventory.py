@@ -17,13 +17,13 @@ def inventory(root):
         shape = r["Input Shapes"].strip('"')
         if stage == "image" and name == "AddLayerNorm":
             stage = "vision"
-        if stage == "vision" and name == "RmsNorm":
+        if stage == "vision" and (name == "RmsNorm" or "encoder_rms_950" in name):
             stage = "gemma"
         if stage == "gemma" and shape.startswith("50,32;1024,32"):
             stage = "action"
         if "FusedInferAttentionScore" in name:
             kind = "attention"
-        elif any(k in name for k in ("encoder_cv_950", "encoder_gu_950", "encoder_down_950", "encoder_out_950", "gated_ada_950",
+        elif any(k in name for k in ("encoder_rms_950", "encoder_cv_950", "encoder_gu_950", "encoder_down_950", "encoder_out_950", "gated_ada_950",
                                       "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
                                       "action_gu_950", "action_out_950", "down_split")):
             kind = "custom"

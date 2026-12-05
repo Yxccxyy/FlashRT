@@ -53,7 +53,7 @@ while i < len(ops):
 # encoder RMSNorm to avoid counting the 180 action calls in the prefix.
 encoder = defaultdict(list)
 for i, op in enumerate(ops):
-    if op != "RmsNorm":
+    if op != "RmsNorm" and "encoder_rms_950" not in op:
         continue
     start = i + 1
     if start < len(ops) and "encoder_cv_950" in ops[start]:

@@ -505,7 +505,9 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
         p = f"{_EP}.{i}"
         x = x.to(torch.bfloat16)  # keep the bf16 contract (residual cast etc.)
         if project_prefix is not None:
-            xn = torch_npu.npu_rms_norm(x, wf[f"{p}.gamma_a"], EPS)[0]
+            gamma = wf[f"{p}.gamma_a"]
+            norm = wf.get("encoder_norm")
+            xn = norm(x, gamma) if norm is not None else torch_npu.npu_rms_norm(x, gamma, EPS)[0]
             q_rot, k_rot, v = project_prefix(i, xn)
         else:
             if f"{p}.qkv.norm" in wf:

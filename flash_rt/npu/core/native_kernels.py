@@ -335,6 +335,35 @@ class EncoderGU950(_Dispatch950, _NativeLibrary):
         return out
 
 
+class EncoderNorm950(_Dispatch950, _NativeLibrary):
+    """Pre-attention RMSNorm without the unused inverse RMS output."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_encoder_norm
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 4 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, gamma):
+        import torch
+        if (x.ndim != 2 or x.shape[1] != 2048 or x.device.type != "npu"
+                or x.dtype != torch.bfloat16 or not x.is_contiguous()
+                or gamma.shape != (2048,) or gamma.device != x.device
+                or gamma.dtype != x.dtype or not gamma.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU inputs [rows,2048] and [2048]")
+        if not 513 <= x.shape[0] <= 1024:
+            import torch_npu
+            return torch_npu.npu_rms_norm(x, gamma, 1e-6)[0]
+        out = torch.empty_like(x)
+        if self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
+                       gamma.data_ptr(), out.data_ptr(), x.shape[0]):
+            raise RuntimeError("encoder RMSNorm launch rejected arguments")
+        return out
+
+
 class EncoderOut950(_Dispatch950, _NativeLibrary):
     """Gemma attention output projection, BF16 residual and RMSNorm."""
 

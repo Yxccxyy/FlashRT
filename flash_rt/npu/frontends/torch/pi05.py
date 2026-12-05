@@ -105,7 +105,7 @@ class Pi05TorchFrontendNpu:
             self._encoder_rope = self._euler_kernel = self._image_patches = None
             if self._fused_ops:
                 from flash_rt.npu.core.native_kernels import (
-                    DecoderRope950, EncoderCV950, EncoderDown950, EncoderGU950, EncoderOut950, GatedAdaRms950,
+                    DecoderRope950, EncoderCV950, EncoderDown950, EncoderGU950, EncoderNorm950, EncoderOut950, GatedAdaRms950,
                 )
                 self._prefix_projection = EncoderCV950()
                 encoder_gu = EncoderGU950()
@@ -150,6 +150,7 @@ class Pi05TorchFrontendNpu:
         # Rebind individual projections before any shallow weight overlays
         # retain the original allocations. CPU reference weights stay separate.
         if self._fused_ops:
+            self.wb["encoder_norm"] = EncoderNorm950()
             npu_fast.pack_encoder_qkv_(self.wb)
             npu_fast.pack_encoder_mlp_(self.wb, encoder_gu, EncoderDown950())
             npu_fast.pack_encoder_out_(self.wb, EncoderOut950())
