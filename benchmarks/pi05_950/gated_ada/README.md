@@ -1,6 +1,6 @@
 # 950DT 第一项融合实验 · Gate、残差和 AdaRMSNorm
 
-在昇腾 950DT_9582 的 4 号卡上，开启融合后，连续观测的接口中位耗时从 **33.90 ms 降到 27.71 ms**，降低 **18.3%**。214 帧的动作输出逐字节一致。开关默认为关闭，便于逐项对照。
+在昇腾 950DT_9582 的 4 号卡上，开启融合后，连续观测的接口中位耗时从 **33.90 ms 降到 27.71 ms**，降低 **18.3%**。214 帧的动作输出逐字节一致。这是只加入门控残差与 AdaRMSNorm 融合时的历史数据。当前版本见[整组融合复测](../README.md#整组融合复测)。
 
 ## 整图收益
 
@@ -58,22 +58,12 @@
 
 ## 编译和复测
 
-在仓库根目录按[部署说明](../../../docs/deployment_npu.md)配置 CANN 和 PyTorch，并沿用[基线说明](../README.md)的设备、数据和临时目录环境变量。构建产物位于 `flash_rt/npu/lib/libflashrt_npu_950.so`。前端在建图前选择实现，修改开关后重新加载模型。[前端入口](../../../flash_rt/npu/frontends/torch/pi05.py#L96) · [动态库绑定](../../../flash_rt/npu/core/native_kernels.py#L124)
+在仓库根目录按[部署说明](../../../docs/deployment_npu.md)配置 CANN 和 PyTorch，并沿用[基线说明](../README.md)的设备、数据和临时目录环境变量。构建产物位于 `flash_rt/npu/lib/libflashrt_npu_950.so`。下列脚本直接测量单算子。[前端入口](../../../flash_rt/npu/frontends/torch/pi05.py) · [动态库绑定](../../../flash_rt/npu/core/native_kernels.py)
 
 ```bash
 set -e
 bash scripts/npu/build_950.sh
 D="$PWD/benchmarks/pi05_950"
-OUT="$(mktemp -d "$D/runtime/gated-ada.XXXXXXXX")"
 python "$D/measure_gated_ada.py"
-for enabled in 0 1; do
-    FLASHRT_NPU_GATED_ADA="$enabled" python "$D/measure.py" \
-        --data "$D/runtime/data" --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
-        --out "$OUT/$enabled" --profile "$OUT/$enabled/trace"
-    python "$D/summarize_trace.py" --profile "$OUT/$enabled/trace" --out "$OUT/$enabled"
-done
-for file in tokens.json actions.npy raw_reference.npy; do
-    cmp "$OUT/0/$file" "$OUT/1/$file"
-done
 python "$D/measure_mlp_layout.py"
 ```

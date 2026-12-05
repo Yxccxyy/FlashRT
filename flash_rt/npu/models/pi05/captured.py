@@ -21,8 +21,9 @@ class _CapturedRunner:
                  euler_kernel=None, cache_only=False, defer_residual=False,
                  paged_attention=False, image_patches=None, decoder_int8=None,
                  full_attention=npu_fast.attention_flash, mean_std_actions=False,
-                 clip_quantile_actions=True):
+                 clip_quantile_actions=True, prefix_projection=None):
         self.num_steps = num_steps
+        self.prefix_projection = prefix_projection
         self.decoder_rope = decoder_rope
         self.encoder_rope = encoder_rope
         self.euler_kernel = euler_kernel
@@ -42,6 +43,9 @@ class _CapturedRunner:
         self.attention_kernel = None
         from .quantization import prepare_encoder_mlp
         self.wfe = prepare_encoder_mlp(wfe, num_views * npu_pl.VIS_TOKENS_PER_VIEW + lang_len)
+        if prefix_projection is not None and (wfe is None or wfast is None or styles is None
+                                        or paged_attention or decoder_int8 is not None):
+            raise ValueError("Direct prefix writes require BF16 serving weights and a dense KV cache")
         if wfast is not None and styles is not None:
             plen = (num_views * npu_pl.VIS_TOKENS_PER_VIEW + lang_len)
             if paged_attention:
@@ -109,6 +113,14 @@ class _CapturedRunner:
     def prefix_len(self) -> int:
         return self.num_views * npu_pl.VIS_TOKENS_PER_VIEW + self.lang_len
 
+    def _project_prefix(self, i, xn):
+        """Write rotated K and unmodified V directly into this layer's cache."""
+        weight = self.wfe[f"{npu_pl._EP}.{i}.qkv.weight"]
+        keys, values = self.kbufs[i], self.vbufs[i]
+        query = self.prefix_projection(xn, weight, self.cos_t, self.sin_t, keys, values)
+        rows = xn.shape[0]
+        return query, keys[:rows], values[:rows]
+
     def _run(self):
         patch_tokens = None
         if self.norm_stats is not None:
@@ -121,16 +133,18 @@ class _CapturedRunner:
                                         self.full_attention)
         pref = torch.cat([vis, self.lang], dim=0)
         if self.wfe is not None:
+            project = self._project_prefix if self.prefix_projection is not None else None
             cache = npu_fast.encoder_pass_opt(pref, self.wfe,
                                               self.cos_t, self.sin_t, self.encoder_rope,
                                               cache_only=self.cache_only, defer_residual=self.defer_residual,
-                                              full_attention=self.full_attention)
+                                              full_attention=self.full_attention,
+                                              project_prefix=project)
         else:
             cache = npu_pl.encoder_pass(pref, self.wb)
         x_t = self.noise
         plen = pref.shape[0]
         fast = self.wfast is not None and self.styles is not None
-        if fast:
+        if fast and self.prefix_projection is None:
             if getattr(self.attention_kernel, "transposed", False):
                 npu_fast.fill_kv_prefix(cache, self.kbufs, self.vbufs, plen,
                                         cache=self.attention_kernel,

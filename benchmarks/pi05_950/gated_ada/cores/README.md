@@ -1,6 +1,6 @@
 # π0.5 门控 AdaRMSNorm 的 50 核与 64 核对照
 
-在 Ascend950DT_9582 的 7 号卡上测试，CANN 9.2.2，B=1。**建议保留每核一行作为默认分配**。64 核版本可单独编译，两种版本共用同一套数值逻辑和 Python 接口。模型是否启用融合仍由 `FLASHRT_NPU_GATED_ADA` 控制。
+在 Ascend950DT_9582 的 7 号卡上测试，CANN 9.2.2，B=1。**建议保留每核一行作为默认分配**。正式构建使用每核一行。复现 64 核实验时，在临时副本应用[拆行补丁](split_rows.patch)。
 
 ## 为什么 50 行不能直接均分给 64 个核
 
@@ -82,10 +82,15 @@ D="$PWD/benchmarks/pi05_950"
 mkdir -p "$D/runtime"
 out=$(mktemp -d "$D/runtime/cores.XXXXXXXX")
 for n in 50 64; do
-  split=0
-  if [ "$n" = 64 ]; then split=1; fi
-  FLASHRT_NPU_GATED_ADA_SPLIT_ROWS=$split FLASHRT_NPU_BUILD_DIR="$out/$n" \
-    bash scripts/npu/build_950.sh
+  src="$out/src-$n"
+  mkdir -p "$src/csrc/npu/kernels" "$src/scripts/npu"
+  cp scripts/npu/build_950.sh "$src/scripts/npu/"
+  cp csrc/npu/{abi.h,dispatch_950.cpp} "$src/csrc/npu/"
+  cp csrc/npu/kernels/*950* "$src/csrc/npu/kernels/"
+  if [ "$n" = 64 ]; then
+    patch "$src/csrc/npu/kernels/gated_ada_950.cpp" < "$D/gated_ada/cores/split_rows.patch"
+  fi
+  FLASHRT_NPU_BUILD_DIR="$out/$n" bash "$src/scripts/npu/build_950.sh"
   (
     export FLASHRT_NPU_LIBRARY_950="$out/$n/libflashrt_npu_950.so"
     python "$D/measure_gated_ada.py" > "$out/$n/micro.json"
@@ -99,4 +104,4 @@ for n in 50 64; do
 done
 ```
 
-整图复测沿用[融合实验命令](../README.md)，设置 `FLASHRT_NPU_GATED_ADA=1` 并分别指定两份 `FLASHRT_NPU_LIBRARY_950`，使用独立进程重建图。
+比较两种分核方式的整图耗时时，沿用[整组融合复测](../../README.md#整组融合复测)中的模型命令，固定 `FLASHRT_NPU_FUSED_OPS=1`。分别让 `FLASHRT_NPU_LIBRARY_950` 指向两份编译产物，使用独立进程重建图。当前版本还会启用其他融合，整图耗时需重新测量。

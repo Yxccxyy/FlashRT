@@ -1,0 +1,85 @@
+{
+  "card": "6",
+  "trials": 4,
+  "library": "libflashrt_npu_950.so",
+  "cases": [
+    {
+      "rows": 1,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 55,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 56,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 57,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 111,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 112,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 113,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 664,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 665,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 666,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 667,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 668,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    },
+    {
+      "rows": 899,
+      "tile_m": 112,
+      "blocks": 30,
+      "mismatches": []
+    }
+  ]
+}

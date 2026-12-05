@@ -1,0 +1,18 @@
+--- a/csrc/npu/kernels/encoder_qkv_cube_950.h
++++ b/csrc/npu/kernels/encoder_qkv_cube_950.h
+@@ -134,12 +134,13 @@
+         }
+         SetFlag<HardEvent::M_FIX>(slot);
+         WaitFlag<HardEvent::M_FIX>(slot);
+-        if (step >= 2) wait_free(slot);
+         publish<M>(acc, slot);
++        // Control: prohibit the next MMAD until both vectors finish this tile.
++        CrossCoreWaitFlag<4, PIPE_M>(2 + slot);
++        CrossCoreWaitFlag<4, PIPE_M>(18 + slot);
+         SetFlag<HardEvent::FIX_M>(slot);
+     }
+     for (int s = 0; s < 2; ++s) {
+-        if (s < step) wait_free(s);
+         WaitFlag<HardEvent::MTE1_MTE2>(s);
+         WaitFlag<HardEvent::M_MTE1>(s);
+         WaitFlag<HardEvent::FIX_M>(s);

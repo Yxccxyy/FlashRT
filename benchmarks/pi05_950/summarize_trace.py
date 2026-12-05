@@ -1,4 +1,4 @@
-"""Count kernels and match the two unfused sequences in a single baseline replay."""
+"""Count kernels and match Pi0.5 operator sequences in one replay."""
 import argparse
 from collections import defaultdict
 import csv
@@ -49,10 +49,31 @@ while i < len(ops):
     else:
         i += 1
 
+# The packed path shares its rotary kernel with the decoder. Anchor at
+# encoder RMSNorm to avoid counting the 180 action calls in the prefix.
+encoder = defaultdict(list)
+for i, op in enumerate(ops):
+    if op != "RmsNorm":
+        continue
+    start = i + 1
+    if start < len(ops) and "encoder_cv_950" in ops[start]:
+        encoder["QKV mixed projection and rotary"].append(durations[start])
+        continue
+    if ops[start:start+9] == ["MatMul/Addmm"] * 3 + ["Cast", "RoPE", "Cast"] * 2:
+        middle, end = start + 3, start + 9
+    elif (ops[start:start+1] == ["MatMul/Addmm"] and start + 1 < len(ops)
+          and "decoder_rope_950" in ops[start + 1]):
+        middle, end = start + 1, start + 2
+    else:
+        continue
+    encoder["QKV projection"].append(sum(durations[start:middle]))
+    encoder["QKV rotary and casts"].append(sum(durations[middle:end]))
+
 with (args.out / "operators.csv").open("w", newline="") as f:
     writer = csv.writer(f, lineterminator="\n")
     writer.writerow(["scope", "name", "count", "sum_ms", "pct_kernel_time"])
-    for scope, samples in [("kernel", groups), ("baseline_sequence", sequences)]:
+    for scope, samples in [("kernel", groups), ("baseline_sequence", sequences),
+                           ("encoder_sequence", encoder)]:
         for name, times in sorted(samples.items(), key=lambda item: -sum(item[1])):
             writer.writerow([scope, name, len(times), round(sum(times)/1000, 5),
                              round(100*sum(times)/total, 3)])

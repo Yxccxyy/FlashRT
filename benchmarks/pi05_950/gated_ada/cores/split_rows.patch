@@ -1,0 +1,54 @@
+--- gated_ada_950.cpp
++++ gated_ada_950.cpp
+@@ -61 +61 @@
+-                                __ubuf__ bfloat16_t* norm) {
++                                __ubuf__ bfloat16_t* norm, uint32_t first, uint16_t affineVectors) {
+@@ -95,2 +95,2 @@
+-        for (uint16_t i = 0; i < vectors; ++i) {
+-            uint32_t offset = i * lanes;
++        for (uint16_t i = 0; i < affineVectors; ++i) {
++            uint32_t offset = first + i * lanes;
+@@ -113 +113 @@
+-template <bool gated>
++template <bool gated, bool split = false>
+@@ -137,0 +138,13 @@
++    int first = 0;
++    int count = width;
++    if constexpr (split) {
++        // 36 full rows and 14 pairs. Both peers reduce the same complete
++        // row in the original order, then transform and write disjoint halves.
++        constexpr int singles = 2 * 50 - vectorCores;
++        if (row >= singles) {
++            const int peer = row - singles;
++            count = width / 2;
++            first = (peer % 2) * count;
++            row = singles + peer / 2;
++        }
++    }
+@@ -155,2 +168,2 @@
+-            DataCopy(scale, gammaGm, width);
+-            DataCopy(bias, shiftGm, width);
++            DataCopy(scale[first], gammaGm[first], count);
++            DataCopy(bias[first], shiftGm[first], count);
+@@ -167 +180 @@
+-            DataCopy(outGm[offset], out, width);
++            DataCopy(outGm[offset + first], out[first], count);
+@@ -175 +188 @@
+-                  (__ubuf__ bfloat16_t*)y.GetPhyAddr());
++                  (__ubuf__ bfloat16_t*)y.GetPhyAddr(), first, count / lanes);
+@@ -178 +191 @@
+-        DataCopy(yGm[offset], y, width);
++        DataCopy(yGm[offset + first], y[first], count);
+@@ -193,0 +207,12 @@
++    }
++    if (rows == 50) {
++        if (has_branch) {
++            gated_ada_950<true, true><<<vectorCores, nullptr, stream>>>(
++                (uint8_t*)residual, (uint8_t*)branch, (uint8_t*)gate, (uint8_t*)gamma,
++                (uint8_t*)shift, (uint8_t*)norm, (uint8_t*)updated, rows);
++        } else {
++            gated_ada_950<false, true><<<vectorCores, nullptr, stream>>>(
++                (uint8_t*)residual, nullptr, nullptr, (uint8_t*)gamma,
++                (uint8_t*)shift, (uint8_t*)norm, (uint8_t*)updated, rows);
++        }
++        return 0;

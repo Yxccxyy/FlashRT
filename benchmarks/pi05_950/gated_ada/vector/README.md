@@ -1,6 +1,6 @@
 # 950DT 纯 Vector 实验 · 重叠残差写回与参数搬入
 
-只调整 [Gated AdaRMSNorm](../../../../csrc/npu/kernels/gated_ada_950.cpp) 内部的执行顺序。B=1，输入 [50,1024]，50 个向量核各处理一行。模型融合开关仍为 `FLASHRT_NPU_GATED_ADA=1`，未启用时继续走原 Torch 路径。三版都只下发一次内核。
+只调整 [Gated AdaRMSNorm](../../../../csrc/npu/kernels/gated_ada_950.cpp) 内部的执行顺序。B=1，输入 [50,1024]，50 个向量核各处理一行。本页保留该阶段的整图数据。当前模型对照见[整组融合复测](../../README.md#整组融合复测)。三版都只下发一次内核。
 
 | 版本 | 执行顺序 |
 |---|---|
@@ -68,13 +68,14 @@ for v in base write pipe; do
   mkdir -p "$src/csrc/npu/kernels" "$src/scripts/npu"
   cp scripts/npu/build_950.sh "$src/scripts/npu/"
   cp csrc/npu/{abi.h,dispatch_950.cpp} "$src/csrc/npu/"
+  cp csrc/npu/kernels/{decoder_rope,encoder_cv}_950.cpp csrc/npu/kernels/encoder_qkv_*_950.h "$src/csrc/npu/kernels/"
   kernel=csrc/npu/kernels/gated_ada_950.cpp
   if [ "$v" = pipe ]; then
     cp "$kernel" "$src/$kernel"
   else
     patch -o "$src/$kernel" "$kernel" < "$D/gated_ada/vector/$v/from_pipe.patch"
   fi
-  FLASHRT_NPU_GATED_ADA_SPLIT_ROWS=0 FLASHRT_NPU_BUILD_DIR="$src/lib" bash "$src/scripts/npu/build_950.sh"
+  FLASHRT_NPU_BUILD_DIR="$src/lib" bash "$src/scripts/npu/build_950.sh"
   FLASHRT_NPU_LIBRARY_950="$src/lib/libflashrt_npu_950.so" python "$D/measure_gated_ada.py"
 done
 ```

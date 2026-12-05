@@ -58,7 +58,7 @@ __aicore__ inline void prepare(__ubuf__ float* x, __ubuf__ bfloat16_t* branch,
 
 __aicore__ inline void normalize(__ubuf__ float* x, __ubuf__ float* partial,
                                 __ubuf__ bfloat16_t* gamma, __ubuf__ float* shift,
-                                __ubuf__ bfloat16_t* norm, uint32_t first, uint16_t affineVectors) {
+                                __ubuf__ bfloat16_t* norm) {
     using namespace AscendC::Reg;
     __VEC_SCOPE__ {
         MaskReg all = CreateMask<float, MaskPattern::ALL>();
@@ -92,8 +92,8 @@ __aicore__ inline void normalize(__ubuf__ float* x, __ubuf__ float* partial,
         Mula(inverse, correction, halfFactor, one);
         RegTensor<float> broadcast;
         Duplicate(broadcast, inverse, all);
-        for (uint16_t i = 0; i < affineVectors; ++i) {
-            uint32_t offset = first + i * lanes;
+        for (uint16_t i = 0; i < vectors; ++i) {
+            uint32_t offset = i * lanes;
             LoadAlign(value, x + offset);
             LoadAlign<bfloat16_t, LoadDist::DIST_UNPACK_B16>(packed, gamma + offset);
             Cast<float, bfloat16_t, widen>(scale, packed, all);
@@ -110,7 +110,7 @@ __aicore__ inline void normalize(__ubuf__ float* x, __ubuf__ float* partial,
     }
 }
 
-template <bool gated, bool split = false>
+template <bool gated>
 __global__ __aicore__ void gated_ada_950(GM_ADDR residual, GM_ADDR branch, GM_ADDR gate,
                                         GM_ADDR gamma, GM_ADDR shift, GM_ADDR norm,
                                         GM_ADDR updated, int rows) {
@@ -135,19 +135,6 @@ __global__ __aicore__ void gated_ada_950(GM_ADDR residual, GM_ADDR branch, GM_AD
     gammaGm.SetGlobalBuffer((__gm__ bfloat16_t*)gamma);
     yGm.SetGlobalBuffer((__gm__ bfloat16_t*)norm);
     int row = GetBlockIdx();
-    int first = 0;
-    int count = width;
-    if constexpr (split) {
-        // 36 full rows and 14 pairs. Both peers reduce the same complete
-        // row in the original order, then transform and write disjoint halves.
-        constexpr int singles = 2 * 50 - vectorCores;
-        if (row >= singles) {
-            const int peer = row - singles;
-            count = width / 2;
-            first = (peer % 2) * count;
-            row = singles + peer / 2;
-        }
-    }
     if constexpr (gated) {
         bGm.SetGlobalBuffer((__gm__ bfloat16_t*)branch);
         gateGm.SetGlobalBuffer((__gm__ bfloat16_t*)gate);
@@ -165,8 +152,8 @@ __global__ __aicore__ void gated_ada_950(GM_ADDR residual, GM_ADDR branch, GM_AD
         if (row == firstRow) {
             // Only normalize needs the shared affine parameters. Let prepare
             // start when its row inputs arrive, while MTE2 fetches these once.
-            DataCopy(scale[first], gammaGm[first], count);
-            DataCopy(bias[first], shiftGm[first], count);
+            DataCopy(scale, gammaGm, width);
+            DataCopy(bias, shiftGm, width);
             SetFlag<HardEvent::MTE2_V>(EVENT_ID1);
         }
         WaitFlag<HardEvent::MTE2_V>(EVENT_ID0);
@@ -177,7 +164,7 @@ __global__ __aicore__ void gated_ada_950(GM_ADDR residual, GM_ADDR branch, GM_AD
             // MTE3 can drain the FP32 residual while V finishes the RMS and affine.
             SetFlag<HardEvent::V_MTE3>(EVENT_ID1);
             WaitFlag<HardEvent::V_MTE3>(EVENT_ID1);
-            DataCopy(outGm[offset + first], out[first], count);
+            DataCopy(outGm[offset], out, width);
         }
         if (row == firstRow) {
             WaitFlag<HardEvent::MTE2_V>(EVENT_ID1);
@@ -185,10 +172,10 @@ __global__ __aicore__ void gated_ada_950(GM_ADDR residual, GM_ADDR branch, GM_AD
         // On arch35 the next vector function sees the UB stores from prepare.
         normalize((__ubuf__ float*)x.GetPhyAddr(), (__ubuf__ float*)partial.GetPhyAddr(),
                   (__ubuf__ bfloat16_t*)scale.GetPhyAddr(), (__ubuf__ float*)bias.GetPhyAddr(),
-                  (__ubuf__ bfloat16_t*)y.GetPhyAddr(), first, count / lanes);
+                  (__ubuf__ bfloat16_t*)y.GetPhyAddr());
         SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
         WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
-        DataCopy(yGm[offset + first], y[first], count);
+        DataCopy(yGm[offset], y, width);
         if (row + GetBlockNum() < rows) {
             // Finish both output transfers before reusing the local row buffers.
             SetFlag<HardEvent::MTE3_MTE2>(EVENT_ID0);
@@ -205,20 +192,6 @@ extern "C" int flashrt_npu_gated_ada(void* stream, void* residual, void* branch,
         rows > 2147483647 / width || (has_branch && (!branch || !gate))) {
         return 1;
     }
-#if FLASHRT_NPU_GATED_ADA_SPLIT_ROWS
-    if (rows == 50) {
-        if (has_branch) {
-            gated_ada_950<true, true><<<vectorCores, nullptr, stream>>>(
-                (uint8_t*)residual, (uint8_t*)branch, (uint8_t*)gate, (uint8_t*)gamma,
-                (uint8_t*)shift, (uint8_t*)norm, (uint8_t*)updated, rows);
-        } else {
-            gated_ada_950<false, true><<<vectorCores, nullptr, stream>>>(
-                (uint8_t*)residual, nullptr, nullptr, (uint8_t*)gamma,
-                (uint8_t*)shift, (uint8_t*)norm, (uint8_t*)updated, rows);
-        }
-        return 0;
-    }
-#endif
     const int blocks = rows < vectorCores ? rows : vectorCores;
     if (has_branch) {
         gated_ada_950<true><<<blocks, nullptr, stream>>>(

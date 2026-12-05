@@ -17,23 +17,33 @@ Activate that environment and run these commands from the repository root.
 
 ```bash
 bash scripts/npu/build_950.sh
-export FLASHRT_NPU_GATED_ADA=1
-export FLASHRT_NPU_DECODER_ROPE=1
+export FLASHRT_NPU_FUSED_OPS=1
 ```
 
-The switches are independent. The first fuses gated residual updates and
-AdaRMSNorm. The second fuses decoder QKV splitting, FP32 rotary math and
-in-place KV writes. Rebuild the library if it predates the RoPE kernel.
-Set each switch before loading the model. The default value `0` selects the
-Torch implementation. Value `1` loads `flash_rt/npu/lib/libflashrt_npu_950.so`,
-checks its ABI and target, and captures the fused kernel in the NPU graph.
-To use a separate build directory, set `FLASHRT_NPU_BUILD_DIR` when building
-and point `FLASHRT_NPU_LIBRARY_950` at the resulting file when running.
-Reload the model to change the captured implementation.
+Set `FLASHRT_NPU_FUSED_OPS` before loading the model. The default `0` keeps
+the standard 950DT BF16 path. Value `1` enables the full set together.
 
-See the [AdaRMS benchmark](../benchmarks/pi05_950/gated_ada/README.md)
-and [decoder RoPE benchmark](../benchmarks/pi05_950/decoder_rope/README.md)
-for the LIBERO configuration and parity checks.
+- The observation encoder packs QKV weights into per-head NZ panels at load
+  time. One mixed Cube/Vector kernel projects QKV, applies RoPE and writes
+  the KV prefix.
+- The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
+  gated residual updates with AdaRMSNorm.
+
+Reload the model after changing the setting so it rebuilds weights and
+captures the matching graph. The old per-operator settings no longer select
+kernels. Tokenizer reuse is independent of this setting.
+
+Rebuild the library when upgrading. The loader checks the target and ABI of
+`flash_rt/npu/lib/libflashrt_npu_950.so`. For a separate build directory,
+set `FLASHRT_NPU_BUILD_DIR` when building and point `FLASHRT_NPU_LIBRARY_950`
+at the resulting file when running.
+
+See the [full on/off comparison](../benchmarks/pi05_950/README.md#整组融合复测)
+for reproduction commands. The [AdaRMS](../benchmarks/pi05_950/gated_ada/README.md),
+[decoder RoPE](../benchmarks/pi05_950/decoder_rope/README.md),
+[encoder QKV](../benchmarks/pi05_950/encoder_qkv/README.md) and
+[Cube/Vector](../benchmarks/pi05_950/encoder_cv/README.md) reports document
+individual development stages.
 
 ## Ascend 910B4 build and run
 

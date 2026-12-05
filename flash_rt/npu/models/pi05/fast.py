@@ -267,6 +267,21 @@ def encoder_pass_fast(prefix_emb: torch.Tensor, wf: dict):
 
 # ── encoder with fused residual+rms (P0 reuse: npu_rms_norm / add_rms) ─
 
+def encoder_cv_weight(packed):
+    """One contiguous NZ panel per head and K slice for the 950 Cube loader."""
+    return packed.view(10, 256, 128, 16).transpose(1, 2).contiguous()
+
+
+def pack_encoder_qkv_(weights: dict) -> None:
+    """Replace the serving projections with per-head panels for the mixed kernel."""
+    for i in range(ENC_L):
+        p = f"{_EP}.{i}"
+        names = [f"{p}.self_attn.{part}_proj.weight" for part in ("q", "k", "v")]
+        weights[f"{p}.qkv.weight"] = encoder_cv_weight(torch.cat([weights[k] for k in names], dim=0))
+        for name in names:
+            del weights[name]
+
+
 def make_encoder_opt_weights(wb: dict) -> dict:
     """Overlay with per-encoder-layer bf16 gamma=(1+w) for the fused norm
     ops (reference rms multiplies by (1+w); npu_rms_norm expects gamma)."""
@@ -281,11 +296,12 @@ def make_encoder_opt_weights(wb: dict) -> dict:
 
 
 def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kernel=None,
-                     cache_only=False, defer_residual=False, full_attention=None):
+                     cache_only=False, defer_residual=False, full_attention=None, project_prefix=None):
     """Encoder with fused norm ops and table-based rope: ``npu_rms_norm``
     for the pre-attention norm and ``npu_add_rms_norm`` for the
     post-attention residual+norm. Static INT8 groups share input quantization
-    while keeping separate GEMMs. Same cache contract as pipeline.encoder_pass."""
+    while keeping separate GEMMs. The optional BF16 project_prefix callback
+    returns Q and views into the already populated decoder cache prefix."""
     import torch_npu
     if full_attention is None:
         full_attention = attention_flash
@@ -296,21 +312,25 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
     for i in range(ENC_L):
         p = f"{_EP}.{i}"
         x = x.to(torch.bfloat16)  # keep the bf16 contract (residual cast etc.)
-        if f"{p}.qkv.norm" in wf:
-            (q, k, v), x = wf[f"{p}.qkv.norm"](x, pending, wf[f"{p}.gamma_a"])
-        else:
+        if project_prefix is not None:
             xn = torch_npu.npu_rms_norm(x, wf[f"{p}.gamma_a"], EPS)[0]
-            if f"{p}.qkv.group" in wf:
-                q, k, v = wf[f"{p}.qkv.group"](xn)
-            else:
-                q = linear(xn, wf[f"{p}.self_attn.q_proj.weight"])
-                k = linear(xn, wf[f"{p}.self_attn.k_proj.weight"])
-                v = linear(xn, wf[f"{p}.self_attn.v_proj.weight"])
-        if rope_kernel is not None:
-            q_rot, k_rot = rope_kernel(q, k, cos_t, sin_t)
+            q_rot, k_rot, v = project_prefix(i, xn)
         else:
-            q_rot = rope_fast(q, cos_t, sin_t, 0, ENC_HD)
-            k_rot = rope_fast(k, cos_t, sin_t, 0, ENC_HD)
+            if f"{p}.qkv.norm" in wf:
+                (q, k, v), x = wf[f"{p}.qkv.norm"](x, pending, wf[f"{p}.gamma_a"])
+            else:
+                xn = torch_npu.npu_rms_norm(x, wf[f"{p}.gamma_a"], EPS)[0]
+                if f"{p}.qkv.group" in wf:
+                    q, k, v = wf[f"{p}.qkv.group"](xn)
+                else:
+                    q = linear(xn, wf[f"{p}.self_attn.q_proj.weight"])
+                    k = linear(xn, wf[f"{p}.self_attn.k_proj.weight"])
+                    v = linear(xn, wf[f"{p}.self_attn.v_proj.weight"])
+            if rope_kernel is not None:
+                q_rot, k_rot = rope_kernel(q, k, cos_t, sin_t)
+            else:
+                q_rot = rope_fast(q, cos_t, sin_t, 0, ENC_HD)
+                k_rot = rope_fast(k, cos_t, sin_t, 0, ENC_HD)
         # The action decoder consumes every layer's K/V, not the final
         # encoder hidden state. Everything after the final cache write is dead.
         if cache_only and i == ENC_L - 1:
@@ -419,7 +439,7 @@ def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
 
 def make_kv_buffers(prefix_len: int, chunk_cap: int, capacity=None, cache=None) -> tuple:
     """One contiguous (prefix_len + chunk_cap, 256) K/V buffer per decoder
-    layer. Encoder prefix rows are copied in once per frame
+    layer. The encoder writes the prefix directly or copies it once per frame
     (``fill_kv_prefix``); each denoise step overwrites only its own suffix
     rows in place. Removes the two per-layer ``torch.cat`` (+ their repeated
     copy of the whole prefix) from every decoder step."""

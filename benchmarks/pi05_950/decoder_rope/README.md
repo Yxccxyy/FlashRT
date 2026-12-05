@@ -1,6 +1,6 @@
 # π0.5 动作专家的 QKV 切分、RoPE 与 KV 写入融合
 
-昇腾 950DT 单卡，B=1。两轮整图回放分别减少 14.7% 和 14.6%，降至约 23.01 ms。保留上一轮门控 AdaRMSNorm 融合，在动作专家的 QKV 投影和 Attention 之间增加一个纯 Vector 内核。每层每轮从 9 次内核调用减少到 1 次，18 层、10 轮共减少 1,440 次。观测主干、QKV 矩阵乘和 Attention 保持原实现。
+本阶段的历史数据来自昇腾 950DT 单卡，B=1。两轮整图回放分别减少 14.7% 和 14.6%，降至约 23.01 ms。保留上一轮门控 AdaRMSNorm 融合，在动作专家的 QKV 投影和 Attention 之间增加一个纯 Vector 内核。每层每轮从 9 次内核调用减少到 1 次，18 层、10 轮共减少 1,440 次。观测主干、QKV 矩阵乘和 Attention 保持原实现。
 
 ## 内核做了什么
 
@@ -47,7 +47,7 @@
 
 ## 复测
 
-在仓库根目录按[基线说明](../README.md)准备数据、权重和 CANN 环境。两个融合开关独立，默认均关闭。切换后重新加载模型并捕图。
+在仓库根目录按[基线说明](../README.md)准备数据、权重和 CANN 环境。以下命令直接测量动作专家的旋转内核。当前模型对照见[整组融合复测](../README.md#整组融合复测)。
 
 ```bash
 set -e
@@ -56,17 +56,7 @@ D="$PWD/benchmarks/pi05_950"
 mkdir -p "$D/runtime"
 out=$(mktemp -d "$D/runtime/rope.XXXXXXXX")
 bash scripts/npu/build_950.sh
-export FLASHRT_NPU_GATED_ADA=1
 python "$D/measure_decoder_rope.py"
-for enabled in 0 1; do
-    FLASHRT_NPU_DECODER_ROPE="$enabled" python "$D/measure.py" \
-        --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
-        --data "$D/runtime/data" --out "$out/$enabled" --profile "$out/$enabled/trace"
-    python "$D/summarize_trace.py" --profile "$out/$enabled/trace" --out "$out/$enabled"
-    for f in tokens.json actions.npy raw_reference.npy; do
-        cmp "$out/$enabled/$f" "$D/baseline/$f"
-    done
-done
 cd "$out"
 msprof op --output="$out" --kernel-name='*decoder_rope_950*' \
     --aic-metrics=PipeUtilization,Memory,MemoryUB,L2Cache,ArithmeticUtilization,ResourceConflictRatio \

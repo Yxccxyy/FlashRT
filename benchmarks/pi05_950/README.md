@@ -4,7 +4,9 @@
 
 **对照版本**为上游 `33be2af6` 加[既有 950DT 兼容补丁快照](baseline/compat.patch.gz)。原版启动时找不到 910B4 专用库，[错误记录](baseline/upstream.log)和[硬件检查](../../flash_rt/npu/core/abi.py#L31)说明了适配原因。兼容路径使用 CANN Attention 和已有张量操作，传递 50 步预测长度，按权重配置还原动作。未新增分词器常驻、图预热、长度合并或融合算子。以下数据均在本目录代码上重新测量。
 
-后续实验见[分词器常驻](tokenizer/README.md)、[门控残差与 AdaRMSNorm 融合](gated_ada/README.md)和[动作专家 QKV、RoPE 与 KV 写入融合](decoder_rope/README.md)。
+后续实验见[分词器常驻](tokenizer/README.md)、[门控残差与 AdaRMSNorm 融合](gated_ada/README.md)、[动作专家 QKV、RoPE 与 KV 写入融合](decoder_rope/README.md)、[观测 QKV 投影与前缀写入](encoder_qkv/README.md)和[观测 QKV 的 Cube 与 Vector 并行](encoder_cv/README.md)。
+
+当前 950DT 的 π0.5 BF16 推理只使用一个融合开关。启用时设置 `FLASHRT_NPU_FUSED_OPS=1`，默认值为 `0`。切换后重新加载模型。各阶段报告保留当时的对照数据，当前版本的完整对比见[整组融合复测](#整组融合复测)。
 
 ## 后续优化用哪组数字对照
 
@@ -47,6 +49,7 @@
 
 ```bash
 export ASCEND_RT_VISIBLE_DEVICES=7
+export FLASHRT_NPU_FUSED_OPS=0
 export PYTHONPATH="$PWD:${PYTHONPATH:-}" ARROW_USER_SIMD_LEVEL=NONE
 D="$PWD/benchmarks/pi05_950"
 export TMPDIR="$D/runtime/tmp" ASCEND_CACHE_PATH="$D/runtime/cache"
@@ -58,4 +61,37 @@ python "$D/measure.py" --data "$D/runtime/data" --checkpoint ../../.pi05_assets/
 python "$D/summarize_trace.py" --profile "$OUT/trace" --out "$OUT"
 python "$D/verify.py" --data "$D/runtime/data" --out "$OUT"
 python -m pytest -q tests/test_npu_contracts.py tests/test_npu_frontend_contract.py tests/test_npu_pi05_reference_math.py
+```
+
+## 整组融合复测
+
+先按上节准备设备、数据、权重和环境变量。在当前版本中，`0` 使用常规实现，`1` 同时启用观测编码器的 Cube 与 Vector 混合投影、动作专家的 RoPE 与 KV 写入，以及门控残差与 AdaRMSNorm 融合。两组都保留分词器常驻。旧的单算子开关已移除。
+
+2026-12-05 在 950DT 的 6 号卡上分别关闭、开启各测一次。B=1，双相机，10 轮去噪。下表取 LIBERO 连续 214 帧第二遍的耗时，单位 ms。内核数来自计时后单独采集的第 23 帧。
+
+| 总开关 | 图中位数 | 图 P95 | 接口中位数 | 接口 P95 | 内核数 |
+|---|---:|---:|---:|---:|---:|
+| [关闭](fused_ops/off/summary.json) | 33.205 | 33.248 | 34.058 | 34.269 | [6355](fused_ops/off/operators.csv) |
+| [开启](fused_ops/on/summary.json) | 22.230 | 22.285 | 22.924 | 23.118 | [2211](fused_ops/on/operators.csv) |
+
+图回放中位数下降 33.1%。两组的分词结果、逐帧动作和第 23 帧独立噪声下的原始输出均与基线逐字节一致。未测仿真闭环成功率。
+
+以下命令按关闭、开启、开启、关闭的顺序分别启动进程，便于反向复测。比较每个输出目录中 `summary.json` 的 `phases.warm`，并与历史基线逐字节核对输出。各阶段目录中的单算子脚本直接调用内核，仍可独立分析耗时。
+
+```bash
+set -e
+D="$PWD/benchmarks/pi05_950"
+R=$(mktemp -d "$D/runtime/fused.XXXXXXXX")
+bash scripts/npu/build_950.sh
+for setting in 0 1 1 0; do
+    out=$(mktemp -d "$R/fused-$setting.XXXXXXXX")/run
+    echo "FLASHRT_NPU_FUSED_OPS=$setting  $out"
+    FLASHRT_NPU_FUSED_OPS=$setting python "$D/measure.py" \
+        --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
+        --data "$D/runtime/data" --out "$out" --profile "$out/trace"
+    python "$D/summarize_trace.py" --profile "$out/trace" --out "$out"
+    for f in tokens.json actions.npy raw_reference.npy; do
+        cmp "$out/$f" "$D/baseline/$f"
+    done
+done
 ```

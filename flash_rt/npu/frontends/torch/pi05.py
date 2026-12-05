@@ -15,9 +15,9 @@ Execution model (BF16 or real-data calibrated static encoder INT8):
 - ``infer`` only refills the static image/noise buffers, replays the
   graph and reads the actions back (unnormalised to robot space).
 
-Ascend950DT uses BF16 with CANN attention. Before loading the model, set
-FLASHRT_NPU_GATED_ADA=1 for native gated AdaRMS or FLASHRT_NPU_DECODER_ROPE=1
-for fused decoder rotary and KV append. The two switches are independent.
+Ascend950DT uses BF16 with CANN attention. Set FLASHRT_NPU_FUSED_OPS=1
+before loading the model to enable the full 950DT fusion path. The default
+uses the Torch/CANN implementation without the custom library.
 The fp32 CPU weights are kept as
 ``self.wref`` so an eager fp32 CPU pass
 is available for cosine gating (``reference_actions``).
@@ -53,7 +53,8 @@ _NPU_ONLY = object()
 from flash_rt.npu.models.pi05.captured import _CapturedRunner
 
 
-def _kernel_enabled(name: str) -> bool:
+def _fused_ops_enabled() -> bool:
+    name = "FLASHRT_NPU_FUSED_OPS"
     value = os.environ.get(name, "0")
     if value not in ("0", "1"):
         raise ValueError(f"{name} must be 0 or 1")
@@ -97,13 +98,19 @@ class Pi05TorchFrontendNpu:
         if cache_frames != 1:
             raise NotImplementedError("temporal K/V caching not ported yet")
 
+        self._prefix_projection = None
+        self._fused_ops = self._is_950dt and _fused_ops_enabled()
         if self._is_950dt:
             from flash_rt.npu.models.pi05.attention import fused_infer_attention
-            from flash_rt.npu.core.native_kernels import DecoderRope950, GatedAdaRms950
             self._encoder_rope = self._euler_kernel = self._image_patches = None
-            self._decoder_rope = DecoderRope950() if _kernel_enabled("FLASHRT_NPU_DECODER_ROPE") else None
-            self._ada_kernel = (GatedAdaRms950() if _kernel_enabled("FLASHRT_NPU_GATED_ADA")
-                                else npu_fast.gated_ada_torch)
+            if self._fused_ops:
+                from flash_rt.npu.core.native_kernels import DecoderRope950, EncoderCV950, GatedAdaRms950
+                self._prefix_projection = EncoderCV950()
+                self._decoder_rope = DecoderRope950()
+                self._ada_kernel = GatedAdaRms950()
+            else:
+                self._decoder_rope = None
+                self._ada_kernel = npu_fast.gated_ada_torch
             self._full_attention = fused_infer_attention
         else:
             from flash_rt.npu.core.native_kernels import (
@@ -137,9 +144,10 @@ class Pi05TorchFrontendNpu:
                                 self.wb["time_mlp_out.bias"]))
             self.conds.append(c)
 
-        # fast serving path: merged decoder GEMMs + precomputed AdaRMS styles,
-        # and fused encoder norms (npu_rms_norm / npu_add_rms_norm; encoder
-        # QKV merge is NOT used — measured slower).
+        # Rebind individual projections before any shallow weight overlays
+        # retain the original allocations. CPU reference weights stay separate.
+        if self._fused_ops:
+            npu_fast.pack_encoder_qkv_(self.wb)
         self.wfast = npu_fast.make_fast_weights(self.wb)
         self.styles = npu_fast.make_styles_opt(self.wb, self.conds)
         self.wfe = npu_fast.make_encoder_opt_weights(self.wb)
@@ -245,6 +253,7 @@ class Pi05TorchFrontendNpu:
                                      self.conds, wfast=self.wfast,
                                      styles=self.styles, wfe=self.wfe,
                                      norm_stats=self.norm_stats if self._native_io else None,
+                                     prefix_projection=self._prefix_projection,
                                      decoder_rope=self._decoder_rope, ada_kernel=self._ada_kernel,
                                      encoder_rope=self._encoder_rope, euler_kernel=self._euler_kernel,
                                      cache_only=True, defer_residual=True,

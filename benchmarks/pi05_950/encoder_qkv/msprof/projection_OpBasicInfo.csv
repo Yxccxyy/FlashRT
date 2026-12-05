@@ -1,0 +1,2 @@
+Op Name,Op Type,Task Duration(us),Block Dim,Mix Block Dim,Device Id,Pid,Current Freq,Rated Freq,
+MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_66,cube,22.881092,30,NA,4,4048897,1650,1650,

@@ -100,6 +100,43 @@ class DecoderRope950(_Dispatch950, DecoderRope):
     """950DT implementation of the merged-QKV rotary and KV append contract."""
 
 
+class EncoderCV950(_Dispatch950, _NativeLibrary):
+    """Experimental mixed Cube/Vector BF16 projection and prefix cache write."""
+
+    def __init__(self, tile_m=112, blocks=30):
+        if tile_m not in (32, 64, 96, 112, 128) or not 1 <= blocks <= 32:
+            raise ValueError("expected tile_m in (32,64,96,112,128) and 1..32 Cube blocks")
+        super().__init__()
+        self.tile_m, self.blocks = tile_m, blocks
+        try:
+            self.launch = self.library.flashrt_npu_encoder_cv
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 8 + [C.c_int] * 3
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, weight, cos, sin, keys, values):
+        import torch
+        if (x.device.type != "npu" or x.dtype != torch.bfloat16 or not x.is_contiguous()
+                or x.ndim != 2 or x.shape[1] != 2048 or not 0 < x.shape[0] <= (2**31 - 1) // 2048):
+            raise ValueError("expected contiguous BF16 NPU input [rows,2048]")
+        rows = x.shape[0]
+        if (weight.shape != (10, 128, 256, 16) or weight.dtype != x.dtype
+                or weight.device != x.device or not weight.is_contiguous()):
+            raise ValueError("expected packed BF16 QKV panels [10,128,256,16]")
+        for t, dtype in ((cos, torch.float32), (sin, torch.float32), (keys, x.dtype), (values, x.dtype)):
+            if (t.device != x.device or t.dtype != dtype or not t.is_contiguous()
+                    or t.ndim != 2 or t.shape[1] != 256 or t.shape[0] < rows):
+                raise ValueError("invalid encoder rotary table or KV cache")
+        query = torch.empty_like(x)
+        code = self.launch(torch.npu.current_stream(x.device).npu_stream,
+                           *(t.data_ptr() for t in (x, weight, cos, sin, query, keys, values)),
+                           rows, self.tile_m, self.blocks)
+        if code:
+            raise RuntimeError(f"native mixed encoder projection rejected arguments: {code}")
+        return query
+
+
 class GatedAdaRms(_NativeLibrary):
     """FP32 residual, BF16-rounded gated update, and shifted AdaRMS output."""
     def __init__(self):
