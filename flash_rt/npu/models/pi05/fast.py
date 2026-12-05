@@ -137,6 +137,27 @@ def make_vision_attn_nz_weights(wb: dict) -> dict:
     return result
 
 
+def pack_action_qkv_weight(weight, half):
+    """Pair matching RoPE channels within each head, then pack NZ K panels."""
+    if weight.shape != (2560, 1024) or weight.dtype != torch.bfloat16 or half not in (48, 64):
+        raise ValueError("expected BF16 action QKV [2560,1024] and half width 48 or 64")
+    groups = (128 + half - 1) // half
+    heads = weight.reshape(10, 2, 128, 1024)
+    if groups * half != 128:
+        heads = torch.nn.functional.pad(heads, (0, 0, 0, groups * half - 128))
+    return (heads.reshape(10, 2, groups, half, 64, 16)
+            .permute(0, 2, 4, 1, 3, 5).contiguous()
+            .view(10 * groups, 64, 2 * half, 16))
+
+
+def dense_action_qkv(weights, prefix):
+    """Use the merged weight when present, or reconstruct it for reference paths."""
+    key = prefix + ".qkv.weight"
+    if key in weights:
+        return weights[key]
+    return torch.cat([weights[f"{prefix}.self_attn.{part}_proj.weight"] for part in "qkv"], dim=0)
+
+
 def pack_action_gu_(weights, kernel):
     """Pair Gate and Up by output column, with NZ panels inside each pair."""
     for i in range(DEC_L):
@@ -185,18 +206,20 @@ def action_down(hidden, weights, prefix):
 def make_fast_weights(wb: dict) -> dict:
     """Shallow overlay of ``wb`` with per-decoder-layer merged GEMM weights.
 
-    Concatenate QKV over rows. The generic path also concatenates Gate
-    and Up. The fixed action kernel already owns paired NZ panels.
+    Keep a single merged QKV representation per layer. The generic path
+    also concatenates Gate and Up when paired NZ panels are absent.
     """
     wf = dict(wb)
+    qkv_kernel = wb.get("action_qkv_kernel")
     for i in range(DEC_L):
         p = f"{_DP}.{i}"
         # Gemma decoder attention/MLP linears are bias-free (mirrors the
         # reference recipe, which passes weight only).
-        wf[f"{p}.qkv.weight"] = torch.cat(
-            [wb[f"{p}.self_attn.q_proj.weight"],
-             wb[f"{p}.self_attn.k_proj.weight"],
-             wb[f"{p}.self_attn.v_proj.weight"]], dim=0)
+        qkv = dense_action_qkv(wb, p)
+        if qkv_kernel is not None:
+            wf[f"{p}.qkv.packed"] = pack_action_qkv_weight(qkv, qkv_kernel.HALF)
+        else:
+            wf[f"{p}.qkv.weight"] = qkv
         if "action_gu_kernel" not in wb:
             wf[f"{p}.gu.weight"] = torch.cat(
                 [wb[f"{p}.mlp.gate_proj.weight"],
@@ -489,7 +512,7 @@ def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
     for i in range(DEC_L):
         p = f"{_DP}.{i}"
         x_mod, gate_a = _ada(x, style_attn[i])
-        qkv = linear(x_mod, wf[f"{p}.qkv.weight"])
+        qkv = linear(x_mod, dense_action_qkv(wf, p))
         q, k, v = qkv.split([DEC_NH * DEC_HD, DEC_HD, DEC_HD], dim=-1)
         q_rot = rope_half_split(q, pos, inv, DEC_HD)
         k_rot = rope_half_split(k, pos, inv, DEC_HD)
@@ -569,6 +592,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
     use_tbl = cos_t is not None and sin_t is not None
     x = x_t
     pending = pending_gate = None
+    qkv_kernel = wf.get("action_qkv_kernel") if use_tbl and chunk == 50 else None
     joint = wf.get("action_ada_gu_kernel") if ada_kernel is not None else None
     for i in range(DEC_L):
         p = f"{_DP}.{i}"
@@ -577,11 +601,15 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
             x_mod, x = ada_kernel(x, pending, pending_gate, gamma, shift)
         else:
             x_mod, gate_a = _ada_opt(x, style_attn[i])
-        qkv = linear(x_mod, wf[f"{p}.qkv.weight"])
         total = prefix_len + chunk
-        if rope_kernel is not None:
+        if qkv_kernel is not None:
+            q_rot = qkv_kernel(x_mod, wf[p + ".qkv.packed"], cos_t, sin_t,
+                               kbufs[i], vbufs[i], prefix_len)
+        elif rope_kernel is not None:
+            qkv = linear(x_mod, dense_action_qkv(wf, p))
             q_rot = rope_kernel(qkv, cos_t, sin_t, kbufs[i], vbufs[i], prefix_len)
         else:
+            qkv = linear(x_mod, dense_action_qkv(wf, p))
             q, k, v = qkv.split([DEC_NH * DEC_HD, DEC_HD, DEC_HD], dim=-1)
             if use_tbl:
                 q_rot = rope_fast(q, cos_t, sin_t, prefix_len, DEC_HD)

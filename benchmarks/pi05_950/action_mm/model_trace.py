@@ -11,18 +11,24 @@ def collect(root):
     path, = root.rglob("kernel_details.csv")
     times = {name: [] for name in SHAPES}
     shapes = {f"50,{k};{n},{k}": op for op, (k, n) in SHAPES.items()}
-    fused_gu, joint_gu = [], []
+    fused_gu, joint_gu, fused_qkv = [], [], []
     with path.open() as f:
         for row in csv.DictReader(f):
             op = shapes.get(row["Input Shapes"].strip('"'))
             if "action_down" in row["Name"] and "down_split" in row["Name"]:
                 times["down"].append(float(row["Duration(us)"]))
+            elif "action_qkv_950" in row["Name"]:
+                fused_qkv.append(float(row["Duration(us)"]))
             elif "action_ada_gu_950" in row["Name"]:
                 joint_gu.append(float(row["Duration(us)"]))
             elif "action_gu_950" in row["Name"]:
                 fused_gu.append(float(row["Duration(us)"]))
             elif op and "MatMul" in row["Name"]:
                 times[op].append(float(row["Duration(us)"]))
+    if fused_qkv:
+        if times.pop("qkv"):
+            raise ValueError(f"{path}: mixed action QKV implementations")
+        times["qkv_with_rope_and_cache"] = fused_qkv
     if fused_gu or joint_gu:
         if times.pop("gate_up") or (fused_gu and joint_gu):
             raise ValueError(f"{path}: mixed Gate/Up implementations")

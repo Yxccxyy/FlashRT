@@ -39,7 +39,17 @@ def profile_pair(out, old, new, prompt, frame, summarize):
     return reports
 
 
-def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False, argv=None):
+def restore_action_qkv(weights, fast):
+    if weights.pop("action_qkv_kernel", None) is None:
+        return
+    for i in range(fast.DEC_L):
+        prefix = f"{fast._DP}.{i}"
+        weights.pop(prefix + ".qkv.packed")
+        weights[prefix + ".qkv.weight"] = fast.dense_action_qkv(weights, prefix)
+
+
+def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
+         keep_action_qkv=False, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -64,8 +74,12 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 precision="bf16", use_fp8=False, action_horizon=50,
                                 num_steps=10, num_views=2)
     new = model.pipeline
-    if standalone_gu:
+    # Historical comparisons expect separate QKV projection and rotary calls.
+    if not keep_action_qkv or standalone_gu:
         new.wfast = dict(new.wfast)
+    if not keep_action_qkv:
+        restore_action_qkv(new.wfast, fast)
+    if standalone_gu:
         new.wfast.pop("action_ada_gu_kernel", None)
     # Share immutable weights and give each path its own captured graphs.
     # Only the projection being measured changes between paths.

@@ -59,6 +59,18 @@ class RowQuantizer(_NativeLibrary):
         return out
 
 
+def _check_decoder_cache(cos, sin, keys, values, prefix, rows, device):
+    import torch
+    if prefix < 0 or rows <= 0 or prefix + rows > 2**31 - 1:
+        raise ValueError("invalid KV prefix or action row count")
+    for tensor, dtype in ((cos, torch.float32), (sin, torch.float32),
+                           (keys, torch.bfloat16), (values, torch.bfloat16)):
+        if (tensor is None or tensor.dtype != dtype or not tensor.is_contiguous() or tensor.ndim != 2
+                or tensor.shape[1] != 256 or tensor.shape[0] < prefix + rows
+                or tensor.device != device):
+            raise ValueError("invalid rotary table or KV buffer")
+
+
 class DecoderRope(_NativeLibrary):
     """Fused merged-QKV split, FP32 rotary math and in-place KV append."""
     def __init__(self):
@@ -79,14 +91,7 @@ class DecoderRope(_NativeLibrary):
                 or not qkv.is_contiguous() or qkv.device.type != "npu"):
             raise ValueError("decoder rotary input must be a contiguous BF16 NPU (rows,2560) matrix")
         rows = qkv.shape[0]
-        if prefix < 0 or rows <= 0 or prefix + rows > 2**31 - 1:
-            raise ValueError("invalid KV prefix or action row count")
-        for tensor, dtype in ((cos, torch.float32), (sin, torch.float32),
-                               (keys, torch.bfloat16), (values, torch.bfloat16)):
-            if (tensor is None or tensor.dtype != dtype or not tensor.is_contiguous() or tensor.ndim != 2
-                    or tensor.shape[1] != 256 or tensor.shape[0] < prefix + rows
-                    or tensor.device != qkv.device):
-                raise ValueError("invalid rotary table or KV buffer")
+        _check_decoder_cache(cos, sin, keys, values, prefix, rows, qkv.device)
         query = torch.empty((rows, 2048), dtype=qkv.dtype, device=qkv.device)
         code = self.launch(torch.npu.current_stream(qkv.device).npu_stream,
             qkv.data_ptr(), cos.data_ptr(), sin.data_ptr(), query.data_ptr(),
@@ -134,6 +139,38 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
                            rows, self.tile_m, self.blocks)
         if code:
             raise RuntimeError(f"native mixed encoder projection rejected arguments: {code}")
+        return query
+
+
+class ActionQKV950(_Dispatch950, _NativeLibrary):
+    """Project 50 actions, rotate Q/K and append K/V after the observation prefix."""
+
+    HALF = 64
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_action_qkv
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 8 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, packed, cos, sin, keys, values, prefix):
+        import torch
+        if (x.shape != (50, 1024) or x.device.type != "npu"
+                or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU input [50,1024]")
+        groups = (128 + self.HALF - 1) // self.HALF
+        if (packed.shape != (10 * groups, 64, 2 * self.HALF, 16) or packed.device != x.device
+                or packed.dtype != x.dtype or not packed.is_contiguous()):
+            raise ValueError("expected packed BF16 action QKV weights on the input device")
+        _check_decoder_cache(cos, sin, keys, values, prefix, 50, x.device)
+        query = x.new_empty((50, 2048))
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
+                         *(t.data_ptr() for t in (x, packed, cos, sin, query, keys, values)), prefix)
+        if rc:
+            raise RuntimeError(f"action QKV launch rejected arguments ({rc})")
         return query
 
 

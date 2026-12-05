@@ -31,6 +31,10 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   uses CANN MatMul. See the [950DT measurements](../benchmarks/pi05_950/encoder_gu/README.md).
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
+- With an action horizon of 50, the graph decoder packs matching rotary
+  channels together at load time. One kernel projects Q/K/V, rotates Q/K
+  and writes the action suffix of the KV cache. Attention still uses CANN.
+  See the [action QKV measurements](../benchmarks/pi05_950/action_mm/qkv/README.md).
 - With an action horizon of 50, the action expert also packs its Down
   weights at load time and uses a fixed BF16 projection with eight FP32
   partial sums. Other horizons retain CANN MatMul. See the

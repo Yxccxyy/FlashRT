@@ -69,9 +69,12 @@ meta["action_down"] = type(pipe.wfast["action_down_kernel"]).__name__ if "action
 meta["encoder_mlp"] = "EncoderGU950" if meta["fused_ops"] else "torch"
 meta["encoder_projection"] = (type(pipe._prefix_projection).__name__
                               if getattr(pipe, "_prefix_projection", None) is not None else "torch")
-meta["decoder_rope"] = type(pipe._decoder_rope).__name__ if pipe._decoder_rope is not None else "torch"
-if hasattr(pipe._decoder_rope, "library"):
-    library = Path(pipe._decoder_rope.library._name)
+qkv = pipe.wfast.get("action_qkv_kernel")
+meta["action_qkv"] = type(qkv).__name__ if qkv is not None else "torch"
+rope = qkv if qkv is not None else pipe._decoder_rope
+meta["decoder_rope"] = type(rope).__name__ if rope is not None else "torch"
+if hasattr(rope, "library"):
+    library = Path(rope.library._name)
     meta["decoder_rope_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
 print(meta, flush=True)
 current = {}
