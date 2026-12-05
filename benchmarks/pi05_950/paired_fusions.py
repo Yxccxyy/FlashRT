@@ -14,6 +14,10 @@ def configure(old, new, stage):
     old.wfe = dict(new.wfe)
     new.wb = dict(new.wb)
     old.wb = dict(new.wb)
+    if stage in ("norm", "action"):
+        new._image_patches = None
+    if stage in ("norm", "action", "image"):
+        old._image_patches = None
     if stage == "norm":
         new.wb.pop("action_tail", None)
     if stage in ("norm", "action"):
@@ -41,7 +45,7 @@ def profile(out, old, new, prompt, frame):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("stage", choices=["norm", "action"])
+    parser.add_argument("stage", choices=["norm", "action", "image"])
     args, remaining = parser.parse_known_args()
     paired_replay.main(__doc__, profile=profile, keep_action_qkv=True, keep_action_out=True,
                        compare_latest=lambda old, new: configure(old, new, args.stage), argv=remaining)

@@ -150,6 +150,9 @@ class Pi05TorchFrontendNpu:
         # Rebind individual projections before any shallow weight overlays
         # retain the original allocations. CPU reference weights stay separate.
         if self._fused_ops:
+            from flash_rt.npu.core.image_950 import Image950
+
+            self._image_patches = Image950(self.wb, npu_fast._VP)
             self.wb["encoder_norm"] = EncoderNorm950()
             npu_fast.pack_encoder_qkv_(self.wb)
             npu_fast.pack_encoder_mlp_(self.wb, encoder_gu, EncoderDown950())

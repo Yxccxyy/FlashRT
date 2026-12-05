@@ -812,17 +812,22 @@ def vision_tower_opt(images: torch.Tensor, w: dict, zeros: torch.Tensor, patch_t
     nv = images.shape[0]
     vp = _VP
     w_dtype = images.dtype
-    pe_w = w[f"{vp}.embeddings.patch_embedding.weight"].to(torch.float32)
-    pe_b = w[f"{vp}.embeddings.patch_embedding.bias"].to(torch.float32)
-    if patch_tokens is None:
-        imgs32 = images.to(torch.float32)
-        blocks = imgs32.view(nv, 3, 16, 14, 16, 14).permute(0, 2, 4, 1, 3, 5)
-        tokens = blocks.reshape(nv, VIS_TOKENS_PER_VIEW, 3 * 14 * 14).contiguous()
+    # The 950DT kernel returns projected patches including position.
+    # The 910B kernel returns FP32 pixel blocks and still needs projection.
+    if patch_tokens is not None and patch_tokens.shape[-1] == VIS_D:
+        x = patch_tokens
     else:
-        tokens = patch_tokens
-    x = torch.matmul(tokens.reshape(-1, 588), pe_w.reshape(VIS_D, -1).t())
-    x = (x + pe_b).reshape(nv, VIS_TOKENS_PER_VIEW, VIS_D).to(w_dtype)
-    x = x + w[f"{vp}.embeddings.position_embedding.weight"].unsqueeze(0)
+        pe_w = w[f"{vp}.embeddings.patch_embedding.weight"].to(torch.float32)
+        pe_b = w[f"{vp}.embeddings.patch_embedding.bias"].to(torch.float32)
+        if patch_tokens is None:
+            imgs32 = images.to(torch.float32)
+            blocks = imgs32.view(nv, 3, 16, 14, 16, 14).permute(0, 2, 4, 1, 3, 5)
+            tokens = blocks.reshape(nv, VIS_TOKENS_PER_VIEW, 3 * 14 * 14).contiguous()
+        else:
+            tokens = patch_tokens
+        x = torch.matmul(tokens.reshape(-1, 588), pe_w.reshape(VIS_D, -1).t())
+        x = (x + pe_b).reshape(nv, VIS_TOKENS_PER_VIEW, VIS_D).to(w_dtype)
+        x = x + w[f"{vp}.embeddings.position_embedding.weight"].unsqueeze(0)
 
     def ln(xn, lw, lb):
         # npu_add_layer_norm: bf16 x1/x2 with matching-dtype gamma/beta

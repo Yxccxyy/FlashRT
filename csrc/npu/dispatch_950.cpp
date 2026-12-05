@@ -11,4 +11,5 @@
 #include "kernels/encoder_out_950.cpp"
 #include "kernels/encoder_norm_950.cpp"
 #include "kernels/action_tail_950.cpp"
+#include "kernels/image_950.cpp"
 #include "abi.h"
