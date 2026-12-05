@@ -137,6 +137,32 @@ def make_vision_attn_nz_weights(wb: dict) -> dict:
     return result
 
 
+def pack_action_gu_(weights, kernel):
+    """Pair Gate and Up by output column, with NZ panels inside each pair."""
+    for i in range(DEC_L):
+        p = f"{_DP}.{i}"
+        names = [f"{p}.mlp.{part}_proj.weight" for part in ("gate", "up")]
+        panels = []
+        for name in names:
+            w = weights[name]
+            if w.shape != (4096, 1024) or w.dtype != torch.bfloat16:
+                raise ValueError("expected BF16 action Gate/Up weights [4096,1024]")
+            panels.append(w.reshape(32, 128, 64, 16).transpose(1, 2))
+        weights[p + ".gu.packed"] = torch.stack(panels, dim=1).contiguous()
+        for name in names:
+            del weights[name]
+    weights["action_gu_kernel"] = kernel
+
+
+def action_gu(x, weights, prefix):
+    kernel = weights.get("action_gu_kernel")
+    if kernel is not None:
+        return kernel(x, weights[prefix + ".gu.packed"])
+    import torch_npu
+    gu = linear(x, weights[prefix + ".gu.weight"])
+    return torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
+
+
 def pack_action_down_(weights, kernel):
     """Store the 50-row projection in four NZ column panels before overlays."""
     for i in range(DEC_L):
@@ -159,9 +185,8 @@ def action_down(hidden, weights, prefix):
 def make_fast_weights(wb: dict) -> dict:
     """Shallow overlay of ``wb`` with per-decoder-layer merged GEMM weights.
 
-    Adds ``qkv`` (q|k|v concatenated over rows) and ``gu`` (gate|up
-    concatenated) for every decoder layer; all other entries stay the same
-    objects so no extra device copies are created.
+    Concatenate QKV over rows. The generic path also concatenates Gate
+    and Up. The fixed action kernel already owns paired NZ panels.
     """
     wf = dict(wb)
     for i in range(DEC_L):
@@ -172,9 +197,10 @@ def make_fast_weights(wb: dict) -> dict:
             [wb[f"{p}.self_attn.q_proj.weight"],
              wb[f"{p}.self_attn.k_proj.weight"],
              wb[f"{p}.self_attn.v_proj.weight"]], dim=0)
-        wf[f"{p}.gu.weight"] = torch.cat(
-            [wb[f"{p}.mlp.gate_proj.weight"],
-             wb[f"{p}.mlp.up_proj.weight"]], dim=0)
+        if "action_gu_kernel" not in wb:
+            wf[f"{p}.gu.weight"] = torch.cat(
+                [wb[f"{p}.mlp.gate_proj.weight"],
+                 wb[f"{p}.mlp.up_proj.weight"]], dim=0)
     return wf
 
 
@@ -478,9 +504,7 @@ def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
         o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
         x = x + o * gate_a
         x_mod, gate_f = _ada(x, style_mlp[i])
-        gu = linear(x_mod, wf[f"{p}.gu.weight"])
-        import torch_npu
-        hidden = torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
+        hidden = action_gu(x_mod, wf, p)
         d = action_down(hidden, wf, p)
         x = x + d * gate_f
     x_final, _ = _ada(x, style_top)
@@ -584,9 +608,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
         else:
             x = x + o * gate_a
             x_mod, gate_f = _ada_opt(x, style_mlp[i])
-        gu = linear(x_mod, wf[f"{p}.gu.weight"])
-        import torch_npu
-        hidden = torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
+        hidden = action_gu(x_mod, wf, p)
         d = action_down(hidden, wf, p)
         if ada_kernel is not None:
             pending, pending_gate = d, gate_f

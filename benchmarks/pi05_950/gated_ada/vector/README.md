@@ -68,7 +68,7 @@ for v in base write pipe; do
   mkdir -p "$src/csrc/npu/kernels" "$src/scripts/npu"
   cp scripts/npu/build_950.sh "$src/scripts/npu/"
   cp csrc/npu/{abi.h,dispatch_950.cpp} "$src/csrc/npu/"
-  cp csrc/npu/kernels/{decoder_rope_950.cpp,encoder_*950*,action_down_*950*} "$src/csrc/npu/kernels/"
+  cp csrc/npu/kernels/{decoder_rope_950.cpp,encoder_*950*,action_*950*} "$src/csrc/npu/kernels/"
   kernel=csrc/npu/kernels/gated_ada_950.cpp
   if [ "$v" = pipe ]; then
     cp "$kernel" "$src/$kernel"

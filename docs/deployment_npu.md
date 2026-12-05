@@ -35,6 +35,10 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   weights at load time and uses a fixed BF16 projection with eight FP32
   partial sums. Other horizons retain CANN MatMul. See the
   [Down measurements](../benchmarks/pi05_950/action_mm/down/README.md).
+- For the same 50-action horizon, a single kernel computes Gate, Up and
+  GeGLU. It keeps the activated gate in FP32 until the final product.
+  Other horizons retain the separate CANN calls. See the
+  [Gate/Up measurements](../benchmarks/pi05_950/action_mm/gate_up/README.md).
 
 Reload the model after changing the setting so it rebuilds weights and
 captures the matching graph. The old per-operator settings no longer select

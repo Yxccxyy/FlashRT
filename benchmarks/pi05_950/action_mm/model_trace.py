@@ -11,13 +11,20 @@ def collect(root):
     path, = root.rglob("kernel_details.csv")
     times = {name: [] for name in SHAPES}
     shapes = {f"50,{k};{n},{k}": op for op, (k, n) in SHAPES.items()}
+    fused_gu = []
     with path.open() as f:
         for row in csv.DictReader(f):
             op = shapes.get(row["Input Shapes"].strip('"'))
             if "action_down" in row["Name"] and "down_split" in row["Name"]:
                 times["down"].append(float(row["Duration(us)"]))
+            elif "action_gu_950" in row["Name"]:
+                fused_gu.append(float(row["Duration(us)"]))
             elif op and "MatMul" in row["Name"]:
                 times[op].append(float(row["Duration(us)"]))
+    if fused_gu:
+        if times.pop("gate_up"):
+            raise ValueError(f"{path}: mixed dense and fused Gate/Up calls")
+        times["gate_up_with_geglu"] = fused_gu
     for op, samples in times.items():
         if len(samples) != 180:
             raise ValueError(f"{path}: expected 180 {op} calls, found {len(samples)}")

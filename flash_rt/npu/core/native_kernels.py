@@ -137,6 +137,34 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
         return query
 
 
+class ActionGU950(_Dispatch950, _NativeLibrary):
+    """Project 50 action tokens and apply tanh GeGLU on the paired Vector cores."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_action_gu
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 4
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, packed):
+        import torch
+        if (x.shape != (50, 1024) or x.device.type != "npu"
+                or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU input [50,1024]")
+        if (packed.shape != (32, 2, 64, 128, 16) or packed.device != x.device
+                or packed.dtype != x.dtype or not packed.is_contiguous()):
+            raise ValueError("expected packed BF16 action Gate/Up weights on the input device")
+        out = x.new_empty((50, 4096))
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
+                         x.data_ptr(), packed.data_ptr(), out.data_ptr())
+        if rc:
+            raise RuntimeError(f"action Gate/Up launch rejected arguments ({rc})")
+        return out
+
+
 class ActionDown950(_Dispatch950, _NativeLibrary):
     """Fixed [50,4096] action projection with eight ordered FP32 partial sums."""
 

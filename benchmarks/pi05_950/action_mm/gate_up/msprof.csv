@@ -1,0 +1,16 @@
+op,launch,us,cube_pct,scalar_pct,mte2_pct,fix_pct,vector_pct,kernel
+geglu,0,4.711047,,,,,22.737,GeGluV2_a629c03f5922badb3407bf2e66751e02_high_performance_201
+geglu,1,4.510045,,,,,23.546,GeGluV2_a629c03f5922badb3407bf2e66751e02_high_performance_201
+geglu,2,4.509045,,,,,22.447,GeGluV2_a629c03f5922badb3407bf2e66751e02_high_performance_201
+geglu,3,5.264053,,,,,18.874,GeGluV2_a629c03f5922badb3407bf2e66751e02_high_performance_201
+geglu,4,5.725057,,,,,20.143,GeGluV2_a629c03f5922badb3407bf2e66751e02_high_performance_201
+matmul,0,9.9961,27.449,27.407,78.078,35.137,,MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_65602
+matmul,1,9.545095,30.245,29.249,76.872,33.872,,MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_65602
+matmul,2,9.9641,28.995,28.725,77.047,33.25,,MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_65602
+matmul,3,9.741097,29.713,28.153,77.731,32.944,,MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_65602
+matmul,4,9.815098,28.869,27.976,77.722,32.081,,MatMulV3_ND_ND_ND_ND_BF16_BF16_BF16_BF16_high_performance_65602
+action_gu,0,9.345094,31.959,14.586,74.289,3.323,4.279,_ZN9action_gu13action_gu_950ILb1ELb1ELi256EEEvPhS1_S1_
+action_gu,1,9.586096,32.755,13.647,74.407,3.412,4.385,_ZN9action_gu13action_gu_950ILb1ELb1ELi256EEEvPhS1_S1_
+action_gu,2,9.203092,32.948,11.58,77.586,3.421,4.408,_ZN9action_gu13action_gu_950ILb1ELb1ELi256EEEvPhS1_S1_
+action_gu,3,9.710097,32.51,13.439,75.617,3.387,4.35,_ZN9action_gu13action_gu_950ILb1ELb1ELi256EEEvPhS1_S1_
+action_gu,4,9.550096,32.558,13.128,75.299,3.39,4.359,_ZN9action_gu13action_gu_950ILb1ELb1ELi256EEEvPhS1_S1_

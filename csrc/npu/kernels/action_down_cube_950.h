@@ -1,6 +1,6 @@
 // Pi0.5 action expert Down. Each Cube owns one (output columns, K slice).
 #pragma once
-#include "kernel_operator.h"
+#include "action_mm_950.h"
 
 namespace action_down {
 namespace cube {
@@ -28,16 +28,6 @@ __aicore__ inline void fetch(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t>
     SetFlag<HardEvent::MTE2_MTE1>(slot);
 }
 
-template<int Rows, int K>
-__aicore__ inline void load(LocalTensor<bfloat16_t> dst, LocalTensor<bfloat16_t> src, int offset) {
-    LoadData2DParamsV2 p{};
-    p.kStartPosition = offset / 16;
-    p.mStep = Rows / 16;
-    p.kStep = K / 16;
-    p.srcStride = Rows / 16;
-    p.dstStride = Rows / 16;
-    LoadData(dst, src, p);
-}
 }  // namespace cube
 
 template<int S>
@@ -72,8 +62,8 @@ __aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR dest, int 
             auto a = a2[t * paddedM * k0];
             auto b = b2[t * n * k0];
             if (i || j >= 2 * k0) WaitFlag<HardEvent::M_MTE1>(t);
-            load<paddedM, k0>(a, a1[slot * paddedM * panelK], j);
-            load<n, k0>(b, b1[slot * n * panelK], j);
+            action_mm::load<paddedM, k0>(a, a1[slot * paddedM * panelK], j);
+            action_mm::load<n, k0>(b, b1[slot * n * panelK], j);
             SetFlag<HardEvent::MTE1_M>(t);
             WaitFlag<HardEvent::MTE1_M>(t);
             MmadParams mm{};
