@@ -10,7 +10,7 @@
 
 [观测编码器 Gate、Up 与 GeGLU 融合](encoder_gu/README.md)已纳入总开关。重新编译 950 库并加载模型后生效。第 23 帧的内核数由 2211 降至 2160。
 
-[动作专家四种矩阵乘基线](action_mm/README.md)对照了模型内耗时、轮换权重和单算子 msprof，并分析 Down 的 Stream-K 分段归约。[Down 静态算子](action_mm/down/README.md)已接入长度 50 的融合路径。[动作专家 Gate+Up 与 GeGLU 融合](action_mm/gate_up/README.md)进一步将整图内核数从 2160 降至 1980。[联合 Gated AdaRMSNorm 和 Gate+Up](action_mm/ada_gu/README.md)后降至 1800。[动作专家 QKV、RoPE 和 KV 写入融合](action_mm/qkv/README.md)后降至 1620。[动作专家 O 投影](action_mm/out/README.md)再替换 180 次 CANN 矩阵乘，内核总数保持 1620。后续见[非 Attention 算子替换清单](cann_plan.md)。
+[动作专家四种矩阵乘基线](action_mm/README.md)对照了模型内耗时、轮换权重和单算子 msprof，并分析 Down 的 Stream-K 分段归约。[Down 静态算子](action_mm/down/README.md)已接入长度 50 的融合路径。[动作专家 Gate+Up 与 GeGLU 融合](action_mm/gate_up/README.md)进一步将整图内核数从 2160 降至 1980。[联合 Gated AdaRMSNorm 和 Gate+Up](action_mm/ada_gu/README.md)后降至 1800。[动作专家 QKV、RoPE 和 KV 写入融合](action_mm/qkv/README.md)后降至 1620。[动作专家 O 投影](action_mm/out/README.md)再替换 180 次 CANN 矩阵乘，内核总数保持 1620。[PaliGemma Down 与残差融合](encoder_down/README.md)进一步降至 1603。后续见[非 Attention 算子替换清单](cann_plan.md)。
 
 ## 后续优化用哪组数字对照
 

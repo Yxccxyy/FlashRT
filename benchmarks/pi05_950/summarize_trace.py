@@ -80,9 +80,10 @@ for i, row in enumerate(rows):
         down = start + 4
     else:
         continue
-    if down < len(ops) and ops[down] == "MatMul/Addmm":
+    if down < len(ops) and (ops[down] == "MatMul/Addmm" or "encoder_down_950" in ops[down]):
         encoder["Gate, Up and GeGLU"].append(sum(durations[start:down]))
-        encoder["MLP Down"].append(durations[down])
+        label = "MLP Down and residual" if "encoder_down_950" in ops[down] else "MLP Down"
+        encoder[label].append(durations[down])
 
 with (args.out / "operators.csv").open("w", newline="") as f:
     writer = csv.writer(f, lineterminator="\n")

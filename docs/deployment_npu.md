@@ -27,8 +27,12 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   time. One mixed Cube/Vector kernel projects QKV, applies RoPE and writes
   the KV prefix.
 - In the first 17 encoder layers, another mixed kernel computes the Gate
-  and Up projections, tanh GELU and multiplication. The Down projection
-  uses CANN MatMul. See the [950DT measurements](../benchmarks/pi05_950/encoder_gu/README.md).
+  and Up projections, tanh GELU and multiplication. For 513 to 1024
+  observation positions inclusive, a second kernel fuses Down with the
+  residual addition. Other lengths use CANN. The first such fallback
+  caches about 1.06 GiB of extra dense weights. See the
+  [Gate/Up measurements](../benchmarks/pi05_950/encoder_gu/README.md)
+  and [Down measurements](../benchmarks/pi05_950/encoder_down/README.md).
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
 - With an action horizon of 50, the graph decoder packs matching rotary

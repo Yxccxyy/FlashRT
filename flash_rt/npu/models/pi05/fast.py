@@ -381,26 +381,60 @@ def encoder_gu_weight(gate, up):
     return torch.stack((panels(gate), panels(up)), dim=1).contiguous()
 
 
+def encoder_down_weight(weight, n):
+    """Place each Cube's output columns together in NZ order."""
+    if (weight.shape != (2048, 16384) or weight.dtype != torch.bfloat16
+            or n <= 0 or n % 16 or 2048 % n):
+        raise ValueError("expected BF16 encoder Down [2048,16384] and aligned column tiles")
+    return weight.reshape(2048 // n, n, 1024, 16).transpose(1, 2).contiguous()
+
+
+class EncoderDownProjection:
+    """Keep only packed weights unless a prefix needs the CANN fallback."""
+
+    def __init__(self, kernel, weight):
+        self.kernel = kernel
+        self.packed = encoder_down_weight(weight, kernel.N)
+        self.dense = None
+
+    def __call__(self, hidden, residual):
+        if self.kernel.supports_rows(hidden.shape[0]):
+            return self.kernel(hidden, self.packed, residual)
+        # The runner warms up before capture. Share this dense copy across
+        # uncommon lengths without adding a transpose to every graph replay.
+        if self.dense is None:
+            self.dense = self.packed.transpose(1, 2).reshape(2048, 16384).contiguous()
+        return residual + linear(hidden, self.dense)
+
+
 class EncoderMLP950:
-    """Existing encoder mlp.native hook. Preserve residual math and CANN Down."""
-    def __init__(self, kernel, weights, prefix):
+    """Return (pending Down, residual), clearing pending when Down also adds the residual."""
+    def __init__(self, kernel, weights, prefix, down_kernel=None):
         self.kernel = kernel
         self.panels = encoder_gu_weight(weights[prefix + ".gate_proj.weight"],
                                         weights[prefix + ".up_proj.weight"])
-        self.down = weights[prefix + ".down_proj.weight"]
+        self.down_kernel = down_kernel
+        down = weights[prefix + ".down_proj.weight"]
+        self.down = down if down_kernel is None else EncoderDownProjection(down_kernel, down)
 
     def __call__(self, x, other, gamma):
         import torch_npu
         xn, _, residual = torch_npu.npu_add_rms_norm(x, other, gamma, EPS)
-        return linear(self.kernel(xn, self.panels), self.down), residual.to(torch.bfloat16)
+        hidden = self.kernel(xn, self.panels)
+        residual = residual.to(torch.bfloat16)
+        if self.down_kernel is not None:
+            return None, self.down(hidden, residual)
+        return linear(hidden, self.down), residual
 
 
-def pack_encoder_mlp_(weights, kernel):
+def pack_encoder_mlp_(weights, kernel, down_kernel=None):
     """Pack before shallow serving overlays retain the original allocations."""
     # The final encoder layer exits after writing KV in the 950DT graph.
     for i in range(ENC_L - 1):
         prefix = f"{_EP}.{i}.mlp"
-        weights[prefix + ".native"] = EncoderMLP950(kernel, weights, prefix)
+        weights[prefix + ".native"] = EncoderMLP950(kernel, weights, prefix, down_kernel)
+        if down_kernel is not None:
+            del weights[prefix + ".down_proj.weight"]
         del weights[prefix + ".gate_proj.weight"], weights[prefix + ".up_proj.weight"]
 
 
@@ -481,7 +515,10 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
             else:
                 d = linear(F.gelu(g, approximate="tanh") * u,
                              wf[f"{p}.mlp.down_proj.weight"])
-        if defer_residual and f"{_EP}.{i + 1}.qkv.norm" in wf:
+        if d is None:
+            # The native Down kernel already wrote the updated residual.
+            pending = None
+        elif defer_residual and f"{_EP}.{i + 1}.qkv.norm" in wf:
             pending = d
         else:
             x = x + d

@@ -16,6 +16,7 @@ import torch
 import torch_npu
 import flash_rt
 from flash_rt.datasets.libero import _decode_image
+from flash_rt.npu.models.pi05 import fast
 from flash_rt.npu.models.pi05.captured import _CapturedRunner
 from flash_rt.utils import paligemma_tokenizer
 
@@ -67,6 +68,8 @@ gu = pipe.wfast.get("action_ada_gu_kernel", pipe.wfast.get("action_gu_kernel"))
 meta["action_gu"] = type(gu).__name__ if gu is not None else "torch"
 meta["action_down"] = type(pipe.wfast["action_down_kernel"]).__name__ if "action_down_kernel" in pipe.wfast else "torch"
 meta["encoder_mlp"] = "EncoderGU950" if meta["fused_ops"] else "torch"
+encoder_down = getattr(pipe.wfe.get(f"{fast._EP}.0.mlp.native"), "down_kernel", None)
+meta["encoder_down"] = type(encoder_down).__name__ if encoder_down is not None else "torch"
 meta["encoder_projection"] = (type(pipe._prefix_projection).__name__
                               if getattr(pipe, "_prefix_projection", None) is not None else "torch")
 out_kernel = pipe.wfast.get("action_out_kernel")

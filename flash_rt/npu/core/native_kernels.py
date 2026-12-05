@@ -335,6 +335,45 @@ class EncoderGU950(_Dispatch950, _NativeLibrary):
         return out
 
 
+class EncoderDown950(_Dispatch950, _NativeLibrary):
+    """Gemma BF16 Down projection and residual addition for a dynamic prefix."""
+
+    N = 256
+
+    @staticmethod
+    def supports_rows(rows):
+        # Outside this range CANN can change reduction order or run faster.
+        return 513 <= rows <= 1024
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_encoder_down
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 5 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, packed, residual):
+        import torch
+        if (x.ndim != 2 or x.shape[1] != 16384 or not self.supports_rows(x.shape[0])
+                or x.device.type != "npu" or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU input [rows,16384]")
+        for name, tensor, shape in (
+            ("packed weight", packed, (2048 // self.N, 1024, self.N, 16)),
+            ("residual", residual, (x.shape[0], 2048)),
+        ):
+            if (tensor.shape != shape or tensor.device != x.device
+                    or tensor.dtype != x.dtype or not tensor.is_contiguous()):
+                raise ValueError(f"invalid encoder Down {name}")
+        out = torch.empty_like(residual)
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
+                         packed.data_ptr(), residual.data_ptr(), out.data_ptr(), x.shape[0])
+        if rc:
+            raise RuntimeError(f"encoder Down launch rejected arguments ({rc})")
+        return out
+
+
 class GatedAdaRms(_NativeLibrary):
     """FP32 residual, BF16-rounded gated update, and shifted AdaRMS output."""
     def __init__(self):
