@@ -151,8 +151,9 @@ class Pi05TorchFrontendNpu:
             npu_fast.pack_encoder_qkv_(self.wb)
             npu_fast.pack_encoder_mlp_(self.wb, encoder_gu)
             if self.chunk_size == 50:
-                from flash_rt.npu.core.native_kernels import ActionDown950, ActionGU950
+                from flash_rt.npu.core.native_kernels import ActionAdaGU950, ActionDown950, ActionGU950
                 npu_fast.pack_action_gu_(self.wb, ActionGU950())
+                self.wb["action_ada_gu_kernel"] = ActionAdaGU950()
                 npu_fast.pack_action_down_(self.wb, ActionDown950())
         self.wfast = npu_fast.make_fast_weights(self.wb)
         self.styles = npu_fast.make_styles_opt(self.wb, self.conds)

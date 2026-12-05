@@ -1,0 +1,9 @@
+run,op,count,mean_us,total_ms
+old,qkv,180,5.49591,0.989263
+old,out,180,6.11767,1.10118
+old,down,180,6.80022,1.224039
+old,gate_up_with_geglu,180,7.73222,1.391799
+new,qkv,180,5.4794,0.986292
+new,out,180,6.08853,1.095935
+new,down,180,6.72677,1.210818
+new,ada_gate_up_with_geglu,180,9.66686,1.740035

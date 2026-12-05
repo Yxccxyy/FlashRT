@@ -63,7 +63,8 @@ if hasattr(pipe._ada_kernel, "library"):
     library = Path(pipe._ada_kernel.library._name)
     meta["gated_ada_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
 meta["fused_ops"] = getattr(pipe, "_fused_ops", False)
-meta["action_gu"] = type(pipe.wfast["action_gu_kernel"]).__name__ if "action_gu_kernel" in pipe.wfast else "torch"
+gu = pipe.wfast.get("action_ada_gu_kernel", pipe.wfast.get("action_gu_kernel"))
+meta["action_gu"] = type(gu).__name__ if gu is not None else "torch"
 meta["action_down"] = type(pipe.wfast["action_down_kernel"]).__name__ if "action_down_kernel" in pipe.wfast else "torch"
 meta["encoder_mlp"] = "EncoderGU950" if meta["fused_ops"] else "torch"
 meta["encoder_projection"] = (type(pipe._prefix_projection).__name__

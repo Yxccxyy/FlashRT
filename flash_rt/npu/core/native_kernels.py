@@ -165,6 +165,45 @@ class ActionGU950(_Dispatch950, _NativeLibrary):
         return out
 
 
+class ActionAdaGU950(_Dispatch950, _NativeLibrary):
+    """Update the FP32 residual and run the 50-row MLP through GeGLU."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_action_ada_gu
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 10
+        self.launch.restype = C.c_int
+
+    def __call__(self, residual, branch, gate, gamma, shift, packed):
+        import torch
+        if (residual.shape != (50, 1024) or residual.device.type != "npu"
+                or residual.dtype != torch.float32 or not residual.is_contiguous()):
+            raise ValueError("expected contiguous FP32 NPU residual [50,1024]")
+        for name, t, dtype, shape in (
+            ("branch", branch, torch.bfloat16, residual.shape),
+            ("gate", gate, torch.bfloat16, (1024,)),
+            ("gamma", gamma, torch.bfloat16, (1024,)),
+            ("shift", shift, torch.float32, (1024,)),
+            ("packed", packed, torch.bfloat16, (32, 2, 64, 128, 16)),
+        ):
+            if (t is None or t.shape != shape or t.device != residual.device
+                    or t.dtype != dtype or not t.is_contiguous()):
+                raise ValueError(f"invalid action AdaRMS + Gate/Up {name}")
+        # Per-launch scratch can be recycled on the same stream after this kernel.
+        norm = torch.empty_like(residual, dtype=torch.bfloat16)
+        updated = torch.empty_like(residual)
+        hidden = branch.new_empty((50, 4096))
+        args = (residual, branch, gate, gamma, shift, packed, norm, updated, hidden)
+        rc = self.launch(torch.npu.current_stream(residual.device).npu_stream,
+                         *(t.data_ptr() for t in args))
+        if rc:
+            raise RuntimeError(f"action AdaRMS + Gate/Up launch rejected arguments ({rc})")
+        return hidden, updated
+
+
 class ActionDown950(_Dispatch950, _NativeLibrary):
     """Fixed [50,4096] action projection with eight ordered FP32 partial sums."""
 

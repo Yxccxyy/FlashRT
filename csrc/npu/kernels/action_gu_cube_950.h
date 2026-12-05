@@ -33,7 +33,13 @@ __aicore__ inline void publish(LocalTensor<float> acc, int part) {
 constexpr int panel = 256;
 constexpr int tasks = 2 * depth / panel;
 
-template<int Slots, bool StreamA, bool Ordered>
+template<bool Ordered>
+__aicore__ inline void load_weight(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_t> w, int i) {
+    const int id = Ordered ? i : (i % 2) * (depth / panel) + i / 2;
+    DataCopy(dst, w[id * n * panel], n * panel);
+}
+
+template<int Slots, bool StreamA, bool Ordered, int Preload>
 __aicore__ inline void issue(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t> b1,
                              GlobalTensor<bfloat16_t> x, GlobalTensor<bfloat16_t> w, int i) {
     const int slot = i % Slots;
@@ -49,14 +55,14 @@ __aicore__ inline void issue(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t>
         p.dstNzNStride = 1;
         DataCopy(a1[k * m], x[k], p);
     }
-    const int id = Ordered ? i : (i % 2) * (depth / panel) + i / 2;
-    DataCopy(b1[slot * n * panel], w[id * n * panel], n * panel);
+    if (i >= Preload) load_weight<Ordered>(b1[slot * n * panel], w, i);
     SetFlag<HardEvent::MTE2_MTE1>(slot);
 }
 
 }  // namespace cube
 
-template<int Slots, bool StreamA, bool Ordered>
+// Negative Preload selects standalone GU, whose input is already available.
+template<int Slots, bool StreamA, bool Ordered, int Preload = -1>
 __aicore__ inline void produce(GM_ADDR input, GM_ADDR packed) {
     using namespace cube;
     static_assert(Slots >= 2 && Slots <= 6);
@@ -69,12 +75,22 @@ __aicore__ inline void produce(GM_ADDR input, GM_ADDR packed) {
     LocalTensor<bfloat16_t> a2(TPosition::A2, 0, m * panel);
     LocalTensor<bfloat16_t> b2(TPosition::B2, 0, 2 * n * inner);
     LocalTensor<float> c(TPosition::CO1, 0, 2 * m * n);
+    static_assert(Preload >= -1 && Preload <= Slots);
+    if constexpr (Preload >= 0) {
+        // B is independent of the residual. Queue its first panels before
+        // waiting on MTE2 for both Vector lanes to publish the shared A.
 #pragma unroll
-    for (int i = 0; i < Slots - 1; ++i) issue<Slots, StreamA, Ordered>(a1, b1, x, w, i);
+        for (int i = 0; i < Preload; ++i)
+            load_weight<Ordered>(b1[i * n * panel], w, i);
+        CrossCoreWaitFlag<4, PIPE_MTE2>(2);
+        CrossCoreWaitFlag<4, PIPE_MTE2>(18);
+    }
+#pragma unroll
+    for (int i = 0; i < Slots - 1; ++i) issue<Slots, StreamA, Ordered, Preload>(a1, b1, x, w, i);
 #pragma unroll
     for (int i = 0; i < tasks; ++i) {
         const int future = i + Slots - 1;
-        if (future < tasks) issue<Slots, StreamA, Ordered>(a1, b1, x, w, future);
+        if (future < tasks) issue<Slots, StreamA, Ordered, Preload>(a1, b1, x, w, future);
         const int slot = i % Slots;
         const int part = i % 2;
         const int k = i / 2 * panel;

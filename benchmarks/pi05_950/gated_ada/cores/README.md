@@ -73,7 +73,7 @@
 
 ## 复测
 
-在仓库根目录按[基线说明](../../README.md)配置 Python、CANN、可见设备及缓存目录。下面在独立目录编译，不覆盖默认库。可用 MindStudio Insight 打开各次输出的 `visualize_data.bin`。单算子入口在 CPU 构造固定随机输入后搬到 NPU，采集范围仅匹配目标内核。
+在仓库根目录按[基线说明](../../README.md)配置 Python、CANN、可见设备及缓存目录。补丁对应共享数学函数拆分前的单文件实现。下面从提交 `18106fcb` 取出该文件，在独立目录编译，不覆盖默认库。可用 MindStudio Insight 打开各次输出的 `visualize_data.bin`。单算子入口在 CPU 构造固定随机输入后搬到 NPU，采集范围仅匹配目标内核。
 
 ```bash
 set -e
@@ -87,6 +87,7 @@ for n in 50 64; do
   cp scripts/npu/build_950.sh "$src/scripts/npu/"
   cp csrc/npu/{abi.h,dispatch_950.cpp} "$src/csrc/npu/"
   cp csrc/npu/kernels/*950* "$src/csrc/npu/kernels/"
+  git show 18106fcb:csrc/npu/kernels/gated_ada_950.cpp > "$src/csrc/npu/kernels/gated_ada_950.cpp"
   if [ "$n" = 64 ]; then
     patch "$src/csrc/npu/kernels/gated_ada_950.cpp" < "$D/gated_ada/cores/split_rows.patch"
   fi

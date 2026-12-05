@@ -569,6 +569,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
     use_tbl = cos_t is not None and sin_t is not None
     x = x_t
     pending = pending_gate = None
+    joint = wf.get("action_ada_gu_kernel") if ada_kernel is not None else None
     for i in range(DEC_L):
         p = f"{_DP}.{i}"
         if ada_kernel is not None:
@@ -602,13 +603,17 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
             o = full_attention(q_rot, kbufs[i][:total], vbufs[i][:total],
                                 DEC_NH, DEC_NKV)
         o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
-        if ada_kernel is not None:
+        if joint is not None:
             gamma, shift, gate_f = style_mlp[i]
-            x_mod, x = ada_kernel(x, o, gate_a, gamma, shift)
+            hidden, x = joint(x, o, gate_a, gamma, shift, wf[p + ".gu.packed"])
         else:
-            x = x + o * gate_a
-            x_mod, gate_f = _ada_opt(x, style_mlp[i])
-        hidden = action_gu(x_mod, wf, p)
+            if ada_kernel is not None:
+                gamma, shift, gate_f = style_mlp[i]
+                x_mod, x = ada_kernel(x, o, gate_a, gamma, shift)
+            else:
+                x = x + o * gate_a
+                x_mod, gate_f = _ada_opt(x, style_mlp[i])
+            hidden = action_gu(x_mod, wf, p)
         d = action_down(hidden, wf, p)
         if ada_kernel is not None:
             pending, pending_gate = d, gate_f

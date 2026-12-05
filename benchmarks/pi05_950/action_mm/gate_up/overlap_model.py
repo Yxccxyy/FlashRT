@@ -27,27 +27,11 @@ def summarize(root, target):
 
 
 def profile(out, old, new, prompt, frame):
-    import numpy as np
-    from torch_npu import profiler
+    def collect(root, fused):
+        return summarize(root, "test_gu" if fused else "action_gu_950")
 
-    obs, state = frame
-    noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
-    reports = dict(frame=23, variant=new.wfast["action_gu_kernel"].variant)
-    outputs = []
-    for name, pipe, target in (("old", old, "action_gu_950"), ("new", new, "test_gu")):
-        root = out / name / "trace"
-        root.mkdir(parents=True)
-        pipe.set_prompt(prompt, state=state)
-        ref = pipe.infer(obs, noise=noise)
-        with profiler.profile(activities=[profiler.ProfilerActivity.CPU, profiler.ProfilerActivity.NPU],
-                              record_shapes=True,
-                              on_trace_ready=profiler.tensorboard_trace_handler(str(root))) as trace:
-            actual = pipe.infer(obs, noise=noise)
-            trace.step()
-        paired_replay.compare_outputs(actual, ref, ("profile", name))
-        outputs.append(actual)
-        reports[name] = summarize(root, target)
-    paired_replay.compare_outputs(*outputs, "profile old/new")
+    reports = paired_replay.profile_pair(out, old, new, prompt, frame, collect)
+    reports["variant"] = new.wfast["action_gu_kernel"].variant
     return reports
 
 
@@ -72,7 +56,8 @@ def main():
                 key = f"{fast._DP}.{i}.gu.packed"
                 weights[key] = overlap.interleave(weights[key])
 
-    paired_replay.main(description, profile=profile, prepare_new=prepare_new, argv=remaining)
+    paired_replay.main(description, profile=profile, prepare_new=prepare_new,
+                       standalone_gu=True, argv=remaining)
 
 
 if __name__ == "__main__":

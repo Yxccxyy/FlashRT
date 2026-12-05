@@ -14,7 +14,32 @@ def compare_outputs(a, b, label):
             raise AssertionError((label, key))
 
 
-def main(description, restore_dense=None, profile=None, *, prepare_new=None, argv=None):
+def profile_pair(out, old, new, prompt, frame, summarize):
+    import numpy as np
+    from torch_npu import profiler
+
+    obs, state = frame
+    noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
+    reports = {"frame": 23}
+    outputs = []
+    for name, pipe in (("old", old), ("new", new)):
+        root = out / name / "trace"
+        root.mkdir(parents=True)
+        pipe.set_prompt(prompt, state=state)
+        ref = pipe.infer(obs, noise=noise)
+        with profiler.profile(activities=[profiler.ProfilerActivity.CPU, profiler.ProfilerActivity.NPU],
+                              record_shapes=True,
+                              on_trace_ready=profiler.tensorboard_trace_handler(str(root))) as trace:
+            actual = pipe.infer(obs, noise=noise)
+            trace.step()
+        compare_outputs(actual, ref, ("profile", name))
+        outputs.append(actual)
+        reports[name] = summarize(root, name == "new")
+    compare_outputs(*outputs, "profile old/new")
+    return reports
+
+
+def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -39,6 +64,9 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, arg
                                 precision="bf16", use_fp8=False, action_horizon=50,
                                 num_steps=10, num_views=2)
     new = model.pipeline
+    if standalone_gu:
+        new.wfast = dict(new.wfast)
+        new.wfast.pop("action_ada_gu_kernel", None)
     # Share immutable weights and give each path its own captured graphs.
     # Only the projection being measured changes between paths.
     old = copy.copy(new)

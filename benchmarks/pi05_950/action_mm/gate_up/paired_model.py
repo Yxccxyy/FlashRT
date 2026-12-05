@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from paired_replay import compare_outputs, main
+from paired_replay import main, profile_pair
 
 
 def restore_dense(weights, fast):
@@ -49,29 +49,8 @@ def summarize(root, fused):
 
 
 def profile(out, old, new, prompt, frame):
-    import numpy as np
-    from torch_npu import profiler
-
-    obs, state = frame
-    noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
-    reports = {"frame": 23}
-    outputs = []
-    for name, pipe in (("old", old), ("new", new)):
-        root = out / name / "trace"
-        root.mkdir(parents=True)
-        pipe.set_prompt(prompt, state=state)
-        ref = pipe.infer(obs, noise=noise)
-        with profiler.profile(activities=[profiler.ProfilerActivity.CPU, profiler.ProfilerActivity.NPU],
-                              record_shapes=True,
-                              on_trace_ready=profiler.tensorboard_trace_handler(str(root))) as trace:
-            actual = pipe.infer(obs, noise=noise)
-            trace.step()
-        compare_outputs(actual, ref, ("profile", name))
-        outputs.append(actual)
-        reports[name] = summarize(root, name == "new")
-    compare_outputs(*outputs, "profile old/new")
-    return reports
+    return profile_pair(out, old, new, prompt, frame, summarize)
 
 
 if __name__ == "__main__":
-    main(__doc__, restore_dense, profile)
+    main(__doc__, restore_dense, profile, standalone_gu=True)

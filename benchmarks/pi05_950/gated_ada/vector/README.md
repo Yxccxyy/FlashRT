@@ -55,7 +55,7 @@ msprof 独立调用有明显波动。写回等待占比几乎持平，向量等�
 
 ## 复测
 
-沿用[基线环境](../../README.md)。下列命令在独立目录还原前两版，避免覆盖当前源码或库。补丁以本次双向重叠版为参照。完整模型测量和 msprof 参数见[分核实验](../cores/README.md)，分别通过 `FLASHRT_NPU_LIBRARY_950` 选择构建产物，每次切换都在独立进程中建图。
+沿用[基线环境](../../README.md)。下列命令从提交 `18106fcb` 取出共享数学函数拆分前的单文件实现，在独立目录还原前两版，避免覆盖当前源码或库。补丁以本次双向重叠版为参照。完整模型测量和 msprof 参数见[分核实验](../cores/README.md)，分别通过 `FLASHRT_NPU_LIBRARY_950` 选择构建产物，每次切换都在独立进程中建图。
 
 ```bash
 set -e
@@ -68,12 +68,11 @@ for v in base write pipe; do
   mkdir -p "$src/csrc/npu/kernels" "$src/scripts/npu"
   cp scripts/npu/build_950.sh "$src/scripts/npu/"
   cp csrc/npu/{abi.h,dispatch_950.cpp} "$src/csrc/npu/"
-  cp csrc/npu/kernels/{decoder_rope_950.cpp,encoder_*950*,action_*950*} "$src/csrc/npu/kernels/"
+  cp csrc/npu/kernels/*950* "$src/csrc/npu/kernels/"
   kernel=csrc/npu/kernels/gated_ada_950.cpp
-  if [ "$v" = pipe ]; then
-    cp "$kernel" "$src/$kernel"
-  else
-    patch -o "$src/$kernel" "$kernel" < "$D/gated_ada/vector/$v/from_pipe.patch"
+  git show "18106fcb:$kernel" > "$src/$kernel"
+  if [ "$v" != pipe ]; then
+    patch "$src/$kernel" < "$D/gated_ada/vector/$v/from_pipe.patch"
   fi
   FLASHRT_NPU_BUILD_DIR="$src/lib" bash "$src/scripts/npu/build_950.sh"
   FLASHRT_NPU_LIBRARY_950="$src/lib/libflashrt_npu_950.so" python "$D/measure_gated_ada.py"

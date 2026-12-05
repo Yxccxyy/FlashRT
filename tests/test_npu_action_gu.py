@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from flash_rt.npu.core.native_kernels import ActionGU950
+from flash_rt.npu.core.native_kernels import ActionAdaGU950, ActionGU950
 from flash_rt.npu.models.pi05 import fast
 
 
@@ -53,3 +53,43 @@ def test_reject_wrong_input_before_launch():
     kernel = ActionGU950.__new__(ActionGU950)
     with pytest.raises(ValueError, match="50,1024"):
         kernel(torch.empty(49, 1024, dtype=torch.bfloat16), None)
+
+
+def test_joint_rejects_wrong_rows_before_launch():
+    kernel = ActionAdaGU950.__new__(ActionAdaGU950)
+    with pytest.raises(ValueError, match="50,1024"):
+        kernel(torch.empty(49, 1024), None, None, None, None, None)
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_decoder_preserves_residual_and_uses_the_correct_gate(monkeypatch, joint):
+    monkeypatch.setattr(fast, "DEC_L", 1)
+    monkeypatch.setattr(fast, "linear", lambda x, w: x)
+    p = f"{fast._DP}.0"
+    calls = []
+
+    def ada(x, branch, gate, gamma, shift):
+        calls.append(gamma)
+        updated = x if branch is None else x + branch * gate
+        return updated, updated
+
+    def combined(x, branch, gate, gamma, shift, packed):
+        assert (gamma, shift, packed) == ("mlp", 1, "panels")
+        calls.append("joint")
+        updated = x + branch * gate
+        return 2 * updated, updated
+
+    weights = {
+        p + ".qkv.weight": None, p + ".self_attn.o_proj.weight": None,
+        p + ".gu.packed": "panels", p + ".mlp.down_proj.weight": None,
+        "action_gu_kernel": lambda x, packed: 2 * x,
+    }
+    if joint:
+        weights["action_ada_gu_kernel"] = combined
+    result = fast.decoder_step_fast_nocat(
+        torch.tensor(1.), [None], [None], weights, [("attention", 0, 2)], [("mlp", 1, 5)],
+        ("top", 0), prefix_len=0, chunk=50, rope_kernel=lambda *args: None,
+        attention_kernel=lambda *args: 3, ada_kernel=ada)
+    assert calls == ["attention", "joint" if joint else "mlp", "top"]
+    # Updated residual is 1 + 3 * 2. Down receives twice that value.
+    assert result == 7 + 14 * 5
