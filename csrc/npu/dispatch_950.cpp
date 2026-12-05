@@ -2,4 +2,5 @@
 #include "kernels/gated_ada_950.cpp"
 #include "kernels/encoder_cv_950.cpp"
 #include "kernels/encoder_gu_950.cpp"
+#include "kernels/action_down_950.cpp"
 #include "abi.h"

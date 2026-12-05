@@ -137,6 +137,25 @@ def make_vision_attn_nz_weights(wb: dict) -> dict:
     return result
 
 
+def pack_action_down_(weights, kernel):
+    """Store the 50-row projection in four NZ column panels before overlays."""
+    for i in range(DEC_L):
+        prefix = f"{_DP}.{i}.mlp.down_proj"
+        w = weights[prefix + ".weight"]
+        if w.shape != (1024, 4096) or w.dtype != torch.bfloat16:
+            raise ValueError("expected BF16 action Down weights [1024,4096]")
+        weights[prefix + ".packed"] = w.reshape(4, 256, 256, 16).transpose(1, 2).contiguous()
+        del weights[prefix + ".weight"]
+    weights["action_down_kernel"] = kernel
+
+
+def action_down(hidden, weights, prefix):
+    kernel = weights.get("action_down_kernel")
+    if kernel is not None:
+        return kernel(hidden, weights[prefix + ".mlp.down_proj.packed"])
+    return linear(hidden, weights[prefix + ".mlp.down_proj.weight"])
+
+
 def make_fast_weights(wb: dict) -> dict:
     """Shallow overlay of ``wb`` with per-decoder-layer merged GEMM weights.
 
@@ -462,7 +481,7 @@ def decoder_step_fast(x_t, enc_cache, wf, style_attn, style_mlp, style_top,
         gu = linear(x_mod, wf[f"{p}.gu.weight"])
         import torch_npu
         hidden = torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
-        d = linear(hidden, wf[f"{p}.mlp.down_proj.weight"])
+        d = action_down(hidden, wf, p)
         x = x + d * gate_f
     x_final, _ = _ada(x, style_top)
     return x_final
@@ -568,7 +587,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
         gu = linear(x_mod, wf[f"{p}.gu.weight"])
         import torch_npu
         hidden = torch_npu.npu_geglu(gu, dim=-1, approximate=1, activate_left=True)[0]
-        d = linear(hidden, wf[f"{p}.mlp.down_proj.weight"])
+        d = action_down(hidden, wf, p)
         if ada_kernel is not None:
             pending, pending_gate = d, gate_f
         else:

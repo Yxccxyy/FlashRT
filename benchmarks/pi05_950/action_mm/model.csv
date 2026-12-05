@@ -1,0 +1,9 @@
+run,op,count,mean_us,total_ms
+candidate,qkv,180,5.45865,0.982557
+candidate,out,180,6.08247,1.094845
+candidate,gate_up,180,9.43036,1.697464
+candidate,down,180,9.45606,1.702091
+candidate2,qkv,180,5.42971,0.977347
+candidate2,out,180,6.12457,1.102422
+candidate2,gate_up,180,9.39639,1.691351
+candidate2,down,180,9.50109,1.710196

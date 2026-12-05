@@ -31,6 +31,10 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
   uses CANN MatMul. See the [950DT measurements](../benchmarks/pi05_950/encoder_gu/README.md).
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
+- With an action horizon of 50, the action expert also packs its Down
+  weights at load time and uses a fixed BF16 projection with eight FP32
+  partial sums. Other horizons retain CANN MatMul. See the
+  [Down measurements](../benchmarks/pi05_950/action_mm/down/README.md).
 
 Reload the model after changing the setting so it rebuilds weights and
 captures the matching graph. The old per-operator settings no longer select

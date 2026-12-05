@@ -137,6 +137,37 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
         return query
 
 
+class ActionDown950(_Dispatch950, _NativeLibrary):
+    """Fixed [50,4096] action projection with eight ordered FP32 partial sums."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_action_down
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 5
+        self.launch.restype = C.c_int
+
+    def __call__(self, x, packed):
+        import torch
+        if (x.shape != (50, 4096) or x.device.type != "npu"
+                or x.dtype != torch.bfloat16 or not x.is_contiguous()):
+            raise ValueError("expected contiguous BF16 NPU input [50,4096]")
+        if (packed.shape != (4, 256, 256, 16) or packed.device != x.device
+                or packed.dtype != x.dtype or not packed.is_contiguous()):
+            raise ValueError("expected packed BF16 action Down weights on the input device")
+        # Temporary storage belongs to the capture pool and can be reused
+        # by subsequent launches on this stream. No shared mutable scratch.
+        out = x.new_empty((50, 1024))
+        partial = x.new_empty((8, 50, 1024), dtype=torch.float32)
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
+                         packed.data_ptr(), partial.data_ptr(), out.data_ptr())
+        if rc:
+            raise RuntimeError(f"action Down launch rejected arguments ({rc})")
+        return out
+
+
 def check_encoder_gu(x, weight):
     import torch
     if (x.ndim != 2 or x.shape[1] != 2048 or not 0 < x.shape[0] <= (2**31 - 1) // 16384

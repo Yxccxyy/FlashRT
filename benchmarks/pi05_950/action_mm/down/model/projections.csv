@@ -1,0 +1,17 @@
+run,op,count,mean_us,total_ms
+before,qkv,180,5.4194,0.975492
+before,out,180,6.05823,1.090482
+before,gate_up,180,9.35077,1.683139
+before,down,180,9.44508,1.700114
+candidate,qkv,180,5.48878,0.98798
+candidate,out,180,6.08227,1.094808
+candidate,gate_up,180,9.54949,1.718909
+candidate,down,180,6.70658,1.207185
+candidate2,qkv,180,5.47604,0.985688
+candidate2,out,180,6.15516,1.107929
+candidate2,gate_up,180,9.51324,1.712383
+candidate2,down,180,6.76526,1.217746
+before2,qkv,180,48.09982,8.657967
+before2,out,180,29.15506,5.24791
+before2,gate_up,180,33.79111,6.0824
+before2,down,180,31.98591,5.757463
