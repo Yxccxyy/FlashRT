@@ -206,7 +206,7 @@ def action_out(x, weights, prefix):
 
 
 def pack_action_down_(weights, kernel):
-    """Store the 50-row projection in four NZ column panels before overlays."""
+    """Store the action projection in four NZ column panels before overlays."""
     for i in range(DEC_L):
         prefix = f"{_DP}.{i}.mlp.down_proj"
         w = weights[prefix + ".weight"]
@@ -701,7 +701,7 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
     use_tbl = cos_t is not None and sin_t is not None
     x = x_t
     pending = pending_gate = None
-    qkv_kernel = wf.get("action_qkv_kernel") if use_tbl and chunk == 50 else None
+    qkv_kernel = wf.get("action_qkv_kernel") if use_tbl and chunk in (10, 50) else None
     total = prefix_len + chunk
     fa = wf.get("action_fa_kernel")
     if fa is not None and not fa.supports(chunk, total):

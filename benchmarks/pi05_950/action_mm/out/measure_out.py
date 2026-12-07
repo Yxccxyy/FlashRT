@@ -26,22 +26,22 @@ class Candidate:
     def __init__(self, split, n, panel, inner):
         self.params = split, n, panel, inner
         self.library = C.CDLL(str(LIBRARY))
-        self.launch = self.library.flashrt_out
-        self.launch.argtypes = [C.c_void_p] * 5 + [C.c_int] * 4
+        self.launch = self.library.flashrt_out_rows
+        self.launch.argtypes = [C.c_void_p] * 5 + [C.c_int] * 5
         self.launch.restype = C.c_int
 
     def __call__(self, x, packed):
         import torch
 
         split, n, _, _ = self.params
-        for t, shape in ((x, (50, 2048)), (packed, (1024 // n, 128, n, 16))):
+        for t, shape in ((x, (x.shape[0], 2048)), (packed, (1024 // n, 128, n, 16))):
             if (t.shape != shape or t.dtype != torch.bfloat16 or not t.is_contiguous()
                     or t.device != x.device or t.device.type != "npu"):
                 raise ValueError(f"expected contiguous BF16 NPU tensor {shape}")
-        tmp = x.new_empty((split, 50, 1024), dtype=torch.float32) if split > 1 else None
-        out = x.new_empty((50, 1024))
+        tmp = x.new_empty((split, x.shape[0], 1024), dtype=torch.float32) if split > 1 else None
+        out = x.new_empty((x.shape[0], 1024))
         rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(), packed.data_ptr(),
-                         tmp.data_ptr() if tmp is not None else None, out.data_ptr(), *self.params)
+                         tmp.data_ptr() if tmp is not None else None, out.data_ptr(), *self.params, x.shape[0])
         if rc:
             raise RuntimeError(f"O projection {self.params} returned {rc}")
         return out
@@ -49,12 +49,17 @@ class Candidate:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variants", nargs="+", default=DEFAULTS, metavar="SxNxP")
+    parser.add_argument("--variants", nargs="+", metavar="SxNxP")
     parser.add_argument("--rounds", type=int, default=42)
     parser.add_argument("--seed", type=int, default=571)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--profile", help="Launch cann or one SxNxP variant five times for msprof")
+    parser.add_argument("--chunk", type=int, choices=(10, 50), default=50)
     args = parser.parse_args()
+    if args.variants is None:
+        args.variants = DEFAULTS if args.chunk == 50 else [
+            "1x32x256x64", "1x32x256x128", "1x32x256x256", "1x32x512x128",
+            "1x32x1024x128", "1x64x256x128", "1x64x512x128"]
     names = [args.profile] if args.profile else ["cann", *args.variants]
     if args.rounds < 1 or len(set(names)) != len(names):
         parser.error("use a positive round count and distinct variants")
@@ -62,6 +67,9 @@ def main():
         configs = {k: config(k) for k in names if k != "cann"}
     except ValueError as exc:
         parser.error(f"invalid split x N x panel: {exc}")
+
+    if args.chunk == 10 and any(cfg[0] != 1 for cfg in configs.values()):
+        parser.error("split-K benchmark variants require --chunk 50")
 
     import numpy as np
     import torch
@@ -72,7 +80,7 @@ def main():
     cases = {"cann": torch.nn.functional.linear, **{k: Candidate(*v) for k, v in configs.items()}}
     widths = {k: configs[k][1] if k != "cann" else 0 for k in names}
     layers = 1 if args.profile else 18
-    x = torch.randn(50, 2048).bfloat16().npu()
+    x = torch.randn(args.chunk, 2048).bfloat16().npu()
     dense = [(torch.randn(1024, 2048) / 45.25).bfloat16() for _ in range(layers)]
     weights = {n: [(pack(w, n) if n else w).npu() for w in dense] for n in set(widths.values())}
 
@@ -90,7 +98,7 @@ def main():
     samples = {k: [] for k in names}
     errors = {k: dict(mismatched_outputs=0, differing_elements=0, max_abs=0.0) for k in configs}
     warmup = len(names)
-    sources = [torch.randn(50, 2048).bfloat16().npu() for _ in range(warmup + args.rounds)]
+    sources = [torch.randn(args.chunk, 2048).bfloat16().npu() for _ in range(warmup + args.rounds)]
     torch.npu.synchronize()
     stream = torch.npu.Stream()
     with torch.npu.stream(stream):
@@ -130,7 +138,7 @@ def main():
         return {k: float(np.percentile(v, q)) for k, v in series.items()}
 
     saved = {k: np.subtract(samples["cann"], samples[k]) for k in configs}
-    result = dict(card=os.getenv("ASCEND_RT_VISIBLE_DEVICES"), device=torch.npu.get_device_name(0),
+    result = dict(chunk=args.chunk, card=os.getenv("ASCEND_RT_VISIBLE_DEVICES"), device=torch.npu.get_device_name(0),
                   torch=torch.__version__, torch_npu=torch_npu.__version__, seed=args.seed,
                   layers=layers, warmup=warmup, rounds=args.rounds, variants=args.variants,
                   checked_outputs_per_variant=layers * len(sources),

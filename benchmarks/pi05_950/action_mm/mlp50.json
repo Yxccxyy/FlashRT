@@ -1,0 +1,14 @@
+{
+  "rows": 50,
+  "rounds": 30,
+  "seed": 19,
+  "layers": 18,
+  "bitwise_equal": true,
+  "median_us": {
+    "dense_gu": 16.596750252776676,
+    "split_gu": 11.277083307504654,
+    "joint_gu": 10.843222339948017,
+    "dense_down": 10.137944585747189,
+    "down": 7.628777788745032
+  }
+}

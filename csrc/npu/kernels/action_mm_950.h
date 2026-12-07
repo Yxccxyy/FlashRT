@@ -18,9 +18,10 @@ __aicore__ inline void load(LocalTensor<bfloat16_t> dst, LocalTensor<bfloat16_t>
 
 // QKV and O share a full L1 tile and two L0 slots. The caller selects
 // Fixpipe's destination after the final FP32 accumulation.
-template<int depth, int N, int Panel, int inner>
-__aicore__ inline void project50(GM_ADDR input, GM_ADDR packed, LocalTensor<float> acc) {
-    constexpr int rows = 50, m = 64;
+template<int rows, int depth, int N, int Panel, int inner>
+__aicore__ inline void project(GM_ADDR input, GM_ADDR packed, LocalTensor<float> acc) {
+    static_assert(rows == 10 || rows == 50);
+    constexpr int m = (rows + 15) / 16 * 16;
     static_assert(depth % Panel == 0 && Panel % inner == 0 && depth / Panel <= 8);
     static_assert((m + N) * depth * sizeof(bfloat16_t) <= 512 * 1024);
     static_assert(2 * (N > m ? N : m) * inner * sizeof(bfloat16_t) <= 64 * 1024);

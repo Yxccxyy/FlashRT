@@ -1,6 +1,7 @@
 """Summarize the input and ordinary/final update kernel counters."""
 from collections import Counter
 import csv
+import re
 from pathlib import Path
 import sys
 
@@ -15,7 +16,11 @@ def collect(root):
         if "action_input_950" in name:
             op = "input"
         elif "action_update_950" in name:
-            op = "mean" if "ILb1E" in name else "step"
+            # The row-count template parameter precedes Final in new builds.
+            match = re.search(r"action_update_950I(?:Li(?:10|50)E)?Lb([01])E", name)
+            if not match:
+                raise ValueError(name)
+            op = "mean" if match[1] == "1" else "step"
         else:
             raise ValueError(name)
         pipes = read(path.parent, "PipeUtilization")

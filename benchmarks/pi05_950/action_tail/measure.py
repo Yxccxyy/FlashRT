@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--rounds", type=int, default=32)
     parser.add_argument("--profile", choices=["cann", "joint"])
+    parser.add_argument("--horizon", type=int, choices=(10, 50), default=10)
     args = parser.parse_args()
     torch.set_num_threads(2)
     torch.manual_seed(19)
@@ -25,11 +26,11 @@ def main():
     wi, bi = rand(1024, 32).bfloat16().float(), rand(1024)
     wo, bo = rand(32, 1024).bfloat16(), rand(32)
     op = ActionTail950({"action_in_proj.weight": wi, "action_in_proj.bias": bi,
-                        "action_out_proj.weight": wo, "action_out_proj.bias": bo})
-    x, hidden = rand(50, 32), rand(50, 1024).bfloat16()
+                        "action_out_proj.weight": wo, "action_out_proj.bias": bo}, chunk=args.horizon)
+    x, hidden = rand(args.horizon, 32), rand(args.horizon, 1024).bfloat16()
     scale, offset = rand(7), rand(7)
-    mean = robot_parameters(scale, offset, True, rand(50, 7))
-    quantile = robot_parameters(scale, offset, False, rand(50, 7))
+    mean = robot_parameters(scale, offset, True, rand(args.horizon, 7))
+    quantile = robot_parameters(scale, offset, False, rand(args.horizon, 7))
     dt = 0.1
 
     def run(kind, fused):
@@ -58,7 +59,7 @@ def main():
 
     stream = torch.npu.Stream()
     torch.npu.synchronize()
-    report = {"device": torch.npu.get_device_name(0), "rounds": args.rounds}
+    report = {"horizon": args.horizon, "device": torch.npu.get_device_name(0), "rounds": args.rounds}
     with torch.npu.stream(stream):
         start, end = (torch.npu.Event(enable_timing=True) for _ in range(2))
         count = 32
@@ -72,8 +73,8 @@ def main():
                         output = run(kind, fused)
                 outputs.append(output)
             for i in range(args.rounds + 4):
-                x.copy_(rand(50, 32))
-                hidden.copy_(rand(50, 1024).bfloat16())
+                x.copy_(rand(args.horizon, 32))
+                hidden.copy_(rand(args.horizon, 1024).bfloat16())
                 for k in (i % 2, 1 - i % 2):
                     start.record()
                     graphs[k].replay()

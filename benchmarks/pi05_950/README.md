@@ -1,5 +1,7 @@
 # π0.5 在昇腾 950DT 上的推理测量
 
+**当前主测为 [M=10 动作专家](m10/README.md)**。单卡 950DT，双相机，BF16，每次预测 10 个动作，去噪 10 轮。两个 10 分别由 `action_horizon` 和 `num_steps` 控制。主测脚本 `measure.py` 和 `fixed_prompt/check.py` 默认使用 M=10。复现下方历史 M=50 结果请传 `--horizon 50`。
+
 [固定文本分桶与自研 Attention](fixed_prompt/README.md)记录了分离和 Mega 两种构建下的精度、捕图和回放耗时。
 
 [Gemma 单层并行与权重复用](gemma_block/reuse/README.md)包含最新的整图、逐核和分项实测。
@@ -10,7 +12,7 @@
 
 **[默认双相机整图与 Attention 对照实测](prefill_fa/README.md)**。50 步动作、前缀长度 666 的实测图共 1353 次自研内核调用。此前的[动作专家 FA](action_fa/README.md)和[非 Attention 融合](cann_plan.md)保留各阶段的历史结果。
 
-## 第一步基线
+## M=50 历史基线
 
 2026-12-04，单卡 7，B=1，BF16，双相机，10 轮去噪，输出 50×7。PyTorch 2.10.0、torch-npu 2.10.0.post7、CANN 9.2.2。启动前 7 号卡无运行进程，整机有其他负载。
 
@@ -72,7 +74,7 @@ export TMPDIR="$D/runtime/tmp" ASCEND_CACHE_PATH="$D/runtime/cache"
 export XDG_CACHE_HOME="$D/runtime/cache" ASCEND_PROCESS_LOG_PATH="$D/runtime/log"
 mkdir -p "$TMPDIR"
 OUT="$D/runtime/run-$(date +%Y%m%d-%H%M%S)"
-python "$D/measure.py" --data "$D/runtime/data" --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
+python "$D/measure.py" --horizon 50 --data "$D/runtime/data" --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
     --out "$OUT" --profile "$OUT/trace"
 python "$D/summarize_trace.py" --profile "$OUT/trace" --out "$OUT"
 python "$D/verify.py" --data "$D/runtime/data" --out "$OUT"
@@ -102,7 +104,7 @@ bash scripts/npu/build_950.sh
 for setting in 0 1 1 0; do
     out=$(mktemp -d "$R/fused-$setting.XXXXXXXX")/run
     echo "FLASHRT_NPU_FUSED_OPS=$setting  $out"
-    FLASHRT_NPU_FUSED_OPS=$setting python "$D/measure.py" \
+    FLASHRT_NPU_FUSED_OPS=$setting python "$D/measure.py" --horizon 50 \
         --checkpoint ../../.pi05_assets/lerobot_pi05_libero_v044 \
         --data "$D/runtime/data" --out "$out" --profile "$out/trace"
     python "$D/summarize_trace.py" --profile "$out/trace" --out "$out"

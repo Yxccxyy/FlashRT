@@ -11,17 +11,15 @@ constexpr R::CastTrait widen = {R::RegLayout::ZERO, R::SatMode::UNKNOWN,
     R::MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
 constexpr R::CastTrait narrow = {R::RegLayout::ZERO, R::SatMode::NO_SAT,
     R::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
-constexpr int rows = 50;
 constexpr int cols = 64;
-constexpr int elems = rows * cols;
-constexpr uint16_t vectors = elems / 64;
 
 // The early path saves FP32 activations until Up arrives. The combined
 // path performs the same operations in registers without that UB round trip.
-template<bool Activate, bool Multiply>
+template<bool Activate, bool Multiply, int Rows>
 __aicore__ inline void transform(__ubuf__ bfloat16_t* gate, __ubuf__ bfloat16_t* up,
                                  __ubuf__ float* activated) {
     using namespace AscendC::Reg;
+    constexpr uint16_t vectors = Rows * cols / 64;
     __VEC_SCOPE__ {
         MaskReg all = CreateMask<float, MaskPattern::ALL>();
         RegTensor<float> x, z, y;
@@ -60,10 +58,11 @@ __aicore__ inline void transform(__ubuf__ bfloat16_t* gate, __ubuf__ bfloat16_t*
 }
 }  // namespace vec
 
-template<bool Early>
+template<bool Early, int rows = 50>
 __aicore__ inline void consume(GM_ADDR output) {
     using namespace vec;
     constexpr int width = 4096;
+    constexpr int elems = rows * cols;
     constexpr int bytes = elems * sizeof(bfloat16_t);
     LocalTensor<bfloat16_t> gate(TPosition::VECCALC, 0, elems);
     LocalTensor<bfloat16_t> up(TPosition::VECCALC, bytes, elems);
@@ -72,9 +71,9 @@ __aicore__ inline void consume(GM_ADDR output) {
     auto u = (__ubuf__ bfloat16_t*)up.GetPhyAddr();
     auto a = (__ubuf__ float*)activated.GetPhyAddr();
     CrossCoreWaitFlag<4, PIPE_V>(0);
-    if constexpr (Early) transform<true, false>(g, u, a);
+    if constexpr (Early) transform<true, false, rows>(g, u, a);
     CrossCoreWaitFlag<4, PIPE_V>(1);
-    transform<!Early, true>(g, u, a);
+    transform<!Early, true, rows>(g, u, a);
 
     GlobalTensor<bfloat16_t> out;
     out.SetGlobalBuffer((__gm__ bfloat16_t*)output);

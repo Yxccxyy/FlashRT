@@ -57,7 +57,10 @@ __aicore__ inline void scatter(GlobalTensor<bfloat16_t> dst, LocalTensor<bfloat1
 }
 }  // namespace vec
 
-template<int Half>
+template<int Rows>
+constexpr int firstRows = Rows == 10 ? 8 : 24;
+
+template<int Half, int Rows>
 __aicore__ inline void consume(GM_ADDR cosine, GM_ADDR sine, GM_ADDR query,
                                GM_ADDR keys, GM_ADDR values, int prefix) {
     using namespace vec;
@@ -68,8 +71,8 @@ __aicore__ inline void consume(GM_ADDR cosine, GM_ADDR sine, GM_ADDR query,
     const int head = id / groups;
     const int start = id % groups * Half;
     const int width = start + Half > 128 ? 128 - start : Half;
-    const int row = GetSubBlockIdx() * 24;
-    const uint16_t rows = row == 0 ? 24 : 26;
+    const int row = GetSubBlockIdx() * firstRows<Rows>;
+    const uint16_t rows = row == 0 ? firstRows<Rows> : Rows - firstRows<Rows>;
     const int pos = (prefix + row) * 256 + start;
 
     // Fixpipe writes [rows, 2*Half] at offset zero. Reserve enough room for

@@ -25,7 +25,7 @@ index = next(i for i, ids in enumerate(tokens) if len(ids) == length)
 row = pq.read_table(args.data / "episode_000000.parquet").slice(index, 1).to_pylist()[0]
 images = np.stack([_decode_image(row[k]) for k in ("image", "wrist_image")])
 images = torch.from_numpy(images).permute(0, 3, 1, 2).float() / 127.5 - 1
-noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
+noise = np.random.default_rng(19).standard_normal((meta["horizon"], 32), dtype=np.float32)
 weights = pipeline.load_weights_fp32(str(Path(meta["checkpoint"]) / "model.safetensors"))
 with torch.inference_mode():
     cpu = pipeline.sample(images, torch.tensor(tokens[index]), torch.from_numpy(noise),

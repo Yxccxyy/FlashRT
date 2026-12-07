@@ -160,18 +160,8 @@ class Pi05TorchFrontendNpu:
             npu_fast.pack_encoder_qkv_(self.wb)
             npu_fast.pack_encoder_mlp_(self.wb, encoder_gu, EncoderDown950())
             npu_fast.pack_encoder_out_(self.wb, EncoderOut950())
-            if self.chunk_size == 50:
-                from flash_rt.npu.core.native_kernels import (
-                    ActionAdaGU950, ActionDown950, ActionFA950, ActionGU950, ActionOut950, ActionQKV950,
-                )
-                from flash_rt.npu.core.action_tail import ActionTail950
-                self.wb["action_tail"] = ActionTail950(self.wb)
-                self.wb["action_qkv_kernel"] = ActionQKV950()
-                self.wb["action_fa_kernel"] = ActionFA950()
-                npu_fast.pack_action_out_(self.wb, ActionOut950())
-                npu_fast.pack_action_gu_(self.wb, ActionGU950())
-                self.wb["action_ada_gu_kernel"] = ActionAdaGU950()
-                npu_fast.pack_action_down_(self.wb, ActionDown950())
+            if self.chunk_size in (10, 50):
+                self._install_action_kernels()
         self.wfast = npu_fast.make_fast_weights(self.wb)
         self.styles = npu_fast.make_styles_opt(self.wb, self.conds)
         self.wfe = npu_fast.make_encoder_opt_weights(self.wb)
@@ -220,6 +210,22 @@ class Pi05TorchFrontendNpu:
                 or "patch_embedding" in key):
             return t.to(torch.float32).to("npu")
         return t.to(torch.bfloat16).to("npu")
+
+    def _install_action_kernels(self):
+        """Pack once for the requested action horizon before creating overlays."""
+        from flash_rt.npu.core.native_kernels import (
+            ActionAdaGU950, ActionDown950, ActionFA950, ActionGU950, ActionOut950, ActionQKV950,
+        )
+        from flash_rt.npu.core.action_tail import ActionTail950
+
+        chunk = self.chunk_size
+        self.wb["action_tail"] = ActionTail950(self.wb, chunk=chunk)
+        self.wb["action_qkv_kernel"] = ActionQKV950(chunk=chunk)
+        self.wb["action_fa_kernel"] = ActionFA950(chunk=chunk)
+        npu_fast.pack_action_out_(self.wb, ActionOut950(chunk=chunk))
+        npu_fast.pack_action_gu_(self.wb, ActionGU950(chunk=chunk))
+        self.wb["action_ada_gu_kernel"] = ActionAdaGU950(chunk=chunk)
+        npu_fast.pack_action_down_(self.wb, ActionDown950(chunk=chunk))
 
     # ── prompt handling ────────────────────────────────────────────────
     def set_prompt(self, prompt_text: str, state: Optional[np.ndarray] = None):

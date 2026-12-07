@@ -2,6 +2,8 @@
 
 用同一份 950DT BF16 权重对照 `exact` 和 `fixed`。脚本启用自研融合算子，分别用分离库和 Mega 库运行。模型加载时捕获四张固定图，精确长度图在首次遇到对应文本长度时捕获。
 
+当前脚本默认测 [M=10](../m10/README.md)。以下历史数据使用 `--horizon 50`。
+
 ## 950DT 实测
 
 LIBERO 第一条轨迹共 214 帧，文本长度 152–156。精确长度模式在线捕获 5 张图。固定模式预先捕获 4 张图，整条轨迹只使用 160 桶。两遍回放的原始 50×32 动作和最终 50×7 动作均逐位一致。
@@ -26,7 +28,7 @@ export PYTHONPATH="$PWD:${PYTHONPATH:-}"
 for mega in 0 1; do
     FLASHRT_NPU_GEMMA_MEGA=$mega FLASHRT_NPU_BUILD_DIR="$R/lib$mega" bash scripts/npu/build_950.sh
     export FLASHRT_NPU_LIBRARY_950="$R/lib$mega/libflashrt_npu_950.so"
-    python -u "$D/fixed_prompt/check.py" --checkpoint "$FLASH_RT_PI05_CKPT" \
+    python -u "$D/fixed_prompt/check.py" --horizon 50 --checkpoint "$FLASH_RT_PI05_CKPT" \
         --data "$D/runtime/data" --out "$R/run$mega" --require-bitwise
 done
 ```

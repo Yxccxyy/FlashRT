@@ -23,6 +23,13 @@ export FLASHRT_NPU_FUSED_OPS=1
 Set `FLASHRT_NPU_FUSED_OPS` before loading the model. The default `0` keeps
 the standard 950DT BF16 path. Value `1` enables the full set together.
 
+The [primary 950DT benchmark](../benchmarks/pi05_950/m10/README.md) uses
+the NPU default `action_horizon=10` with `num_steps=10`. The first sets the
+number of action rows per prediction and the second sets the number of
+denoising iterations. Use `action_horizon=50` to reproduce the older LIBERO
+measurements. The frontend selects the corresponding kernels when packing
+the weights. Rebuild the library and restart the process after upgrading.
+
 To try the [single-layer Gemma kernel](../benchmarks/pi05_950/gemma_block/README.md),
 build with `FLASHRT_NPU_GEMMA_MEGA=1 bash scripts/npu/build_950.sh`, keep
 `FLASHRT_NPU_FUSED_OPS=1`, and restart the process. This combines six kernels
@@ -68,32 +75,22 @@ upgrading to pick up the new attention entry points.
   and [Down](../benchmarks/pi05_950/encoder_down/README.md) measurements.
 - The action expert fuses QKV splitting, RoPE and KV writes. It also fuses
   gated residual updates with AdaRMSNorm.
-- At horizon 50, [action input and output](../benchmarks/pi05_950/action_tail/README.md)
+- For 10 and 50 actions, [action input and output](../benchmarks/pi05_950/action_tail/README.md)
   use a packed input projection and a combined velocity projection and Euler
   update. The last update can also write the seven denormalized action channels.
-- With an action horizon of 50, the graph decoder packs matching rotary
-  channels together at load time. One kernel projects Q/K/V, rotates Q/K
-  and writes the action suffix of the KV cache.
-  See the [action QKV measurements](../benchmarks/pi05_950/action_mm/qkv/README.md).
-- [Action FlashAttention](../benchmarks/pi05_950/action_fa/README.md)
-  runs on 950DT for 50 actions and 641 through 768 live KV rows. Dense BF16
-  graphs zero-pad the cache once to 768 rows and use [three K and three V
-  buffers](../benchmarks/pi05_950/action_fa/buffering/README.md) on each of
-  13 Cube cores. Softmax uses the live length. Other
-  lengths retain the existing attention path. Rebuild the 950 library
-  before enabling the fused kernels after an upgrade.
-- At the same horizon, the action attention output projection uses 32 Cube
-  cores. Each core computes the full reduction for 32 columns. See the
-  [output projection measurements](../benchmarks/pi05_950/action_mm/out/README.md).
-- With an action horizon of 50, the action expert also packs its Down
-  weights at load time and uses a fixed BF16 projection with eight FP32
-  partial sums. Other horizons retain CANN MatMul. See the
-  [Down measurements](../benchmarks/pi05_950/action_mm/down/README.md).
-- For the same 50-action horizon, the graph decoder runs gated residual
-  addition, AdaRMSNorm, Gate, Up and GeGLU in one kernel. Cube prefetches
-  weights while Vector normalizes the input. Other horizons retain the
-  separate CANN projections. See the [joint kernel measurements](../benchmarks/pi05_950/action_mm/ada_gu/README.md)
-  and [earlier Gate/Up measurements](../benchmarks/pi05_950/action_mm/gate_up/README.md).
+- The [QKV projection](../benchmarks/pi05_950/action_mm/qkv/README.md) rotates
+  Q/K and writes the action suffix in one launch. The
+  [output projection](../benchmarks/pi05_950/action_mm/out/README.md) divides
+  the output columns across 32 Cube cores.
+- [Action FlashAttention](../benchmarks/pi05_950/action_fa/README.md) uses
+  five Cube cores for 10 actions and 523–778 total KV rows, or 13 Cube cores
+  for 50 actions and 641–768 rows. Graph-owned caches round the storage up
+  to a multiple of 128. Softmax excludes unused positions. Other shapes
+  use the standard attention path.
+- The [action MLP](../benchmarks/pi05_950/action_mm/mlp.md) combines gated
+  residual addition, AdaRMSNorm, Gate, Up and GeGLU. Down uses eight FP32
+  partial sums. The ten-action path uses 16-row Cube tiles and writes only
+  ten rows. Horizons other than 10 and 50 keep the separate projections.
 
 Reload the model after changing the setting so it rebuilds weights and
 captures the matching graph. The old per-operator settings no longer select
@@ -282,15 +279,15 @@ use their exact length in both modes.
 
 To enable fixed buckets without changing application code, set
 `FLASHRT_PI05_STATE_PROMPT_MODE=fixed`. Rebuild the 950 library and restart
-the process after upgrading. With two cameras, BF16, 50 actions and
+the process after upgrading. With two cameras, BF16, 10 or 50 actions and
 `FLASHRT_NPU_FUSED_OPS=1`, both split and Mega builds keep native attention.
 The graph reads a persistent int32 tensor containing the live prefix length.
 Gemma reads only live keys and values. Action attention joins the live prefix
-and the 50 action rows during the transfer into L1, skipping the padding gap.
+and the action rows during the transfer into L1, skipping the padding gap.
 Action RoPE starts at the live prefix length. Paths without a compatible
 native entry point use dense masks for the affected attention stage.
 
-The [950DT bucket comparison](../benchmarks/pi05_950/fixed_prompt/README.md)
+The [50-action bucket comparison](../benchmarks/pi05_950/fixed_prompt/README.md)
 reports the first pass after loading and warmed replay separately. Pre-capture avoids online capture
 stalls at unseen lengths. It costs memory and setup time, and padded replay
 was about 1% slower on the measured episode once both modes were warm.

@@ -77,7 +77,7 @@ python "$D/prefill_fa/check.py"
 python "$D/paired_fusions.py" gemma_fa "${args[@]}" --out "$R/gemma"
 python "$D/paired_fusions.py" prefill "${args[@]}" --out "$R/paired"
 python "$D/paired_fusions.py" prefill "${args[@]}" --new-first --out "$R/reverse"
-python "$D/measure.py" "${args[@]}" --out "$R/serving" --profile "$R/serving/trace"
+python "$D/measure.py" --horizon 50 "${args[@]}" --out "$R/serving" --profile "$R/serving/trace"
 python "$D/cann_inventory.py" "$R/serving/trace"
 for f in tokens.json actions.npy raw_reference.npy; do
     cmp "$D/baseline/$f" "$R/serving/$f"

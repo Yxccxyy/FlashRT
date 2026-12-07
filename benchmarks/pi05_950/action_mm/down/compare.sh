@@ -25,7 +25,7 @@ replay() {
     npu-smi info >> "$run/devices.log"
     (cd "$repo"
      export PYTHONPATH="$repo:${PYTHONPATH:-}" FLASHRT_NPU_LIBRARY_950="$repo/$library"
-     python benchmarks/pi05_950/measure.py --checkpoint "$checkpoint" \
+     FLASHRT_BENCH_HORIZON=50 python benchmarks/pi05_950/measure.py --checkpoint "$checkpoint" \
         --data "$D/runtime/data" --out "$out" --profile "$out/trace")
     python "$D/summarize_trace.py" --profile "$out/trace" --out "$out"
     for f in tokens.json actions.npy raw_reference.npy; do

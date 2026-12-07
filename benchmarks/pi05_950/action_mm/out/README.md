@@ -1,5 +1,21 @@
 # 动作专家 Attention 输出投影
 
+## 10 步动作
+
+M=10 时将 Cube 的行块缩至 16，仅写回 10 个动作。32 个 Cube 各负责 32 列，独立完成全 K 归约。每次搬入并计算 256 个 K 通道，使用两份 L0 缓冲。该组合在本轮 7 个候选分块中最快。
+
+[单算子实测](m10.json)在共享 950DT 1 号卡上轮换 18 层权重，计时 42 轮。CANN MatMul 中位数为 5.203 μs，特化后为 3.852 μs，降低 26.0%。每个候选校验 900 个输出，均逐位一致。
+
+加载 CANN 环境并指定设备后，在仓库根目录复测。历史 50 步实验仍采用脚本默认参数。
+
+```bash
+P=benchmarks/pi05_950/action_mm/out
+bash "$P/build.sh"
+PYTHONPATH="$PWD:${PYTHONPATH:-}" python "$P/measure_out.py" --chunk 10
+```
+
+## 50 步动作历史实验
+
 950DT 上将每层的 `[50,2048] × [2048,1024]` BF16 投影从 CANN MatMul 换成固定形状的 Cube 内核。Attention 继续使用 CANN。重新编译并加载模型后，动作长度 50 的路径沿用 `FLASHRT_NPU_FUSED_OPS=1`。其他长度保留原实现。
 
 ## 整图结果

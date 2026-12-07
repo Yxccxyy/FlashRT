@@ -275,6 +275,35 @@ def test_950dt_fused_ops_selects_all_kernels(monkeypatch, tmp_path):
         factory.assert_called_once_with()
 
 
+@pytest.mark.parametrize("chunk", [10, 50])
+def test_950dt_action_kernels_share_the_requested_horizon(monkeypatch, chunk):
+    from flash_rt.npu.core import action_tail, native_kernels
+    from flash_rt.npu.models.pi05 import fast
+
+    pipe = Pi05TorchFrontendNpu.__new__(Pi05TorchFrontendNpu)
+    pipe.chunk_size, pipe.wb = chunk, {}
+    tail = Mock()
+    monkeypatch.setattr(action_tail, "ActionTail950", tail)
+    factories = {}
+    for name in ("QKV", "FA", "Out", "GU", "AdaGU", "Down"):
+        factories[name] = Mock()
+        monkeypatch.setattr(native_kernels, f"Action{name}950", factories[name])
+    for name in ("out", "gu", "down"):
+        monkeypatch.setattr(fast, f"pack_action_{name}_", Mock())
+
+    pipe._install_action_kernels()
+    tail.assert_called_once_with(pipe.wb, chunk=chunk)
+    for factory in factories.values():
+        factory.assert_called_once_with(chunk=chunk)
+    assert pipe.wb["action_tail"] is tail.return_value
+    assert pipe.wb["action_qkv_kernel"] is factories["QKV"].return_value
+    assert pipe.wb["action_fa_kernel"] is factories["FA"].return_value
+    assert pipe.wb["action_ada_gu_kernel"] is factories["AdaGU"].return_value
+    fast.pack_action_out_.assert_called_once_with(pipe.wb, factories["Out"].return_value)
+    fast.pack_action_gu_.assert_called_once_with(pipe.wb, factories["GU"].return_value)
+    fast.pack_action_down_.assert_called_once_with(pipe.wb, factories["Down"].return_value)
+
+
 def test_compiled_architecture_must_match_current_device(monkeypatch):
     """The check moved out of this frontend and into the loader that every
     shared object goes through, so it now covers all four rather than one."""

@@ -12,10 +12,13 @@ __global__ __aicore__ void out_split(GM_ADDR x, GM_ADDR w, GM_ADDR tmp, GM_ADDR 
     }
 }
 
-extern "C" int flashrt_out(void* stream, uint8_t* x, uint8_t* w, uint8_t* tmp,
-                            uint8_t* out, int split, int n, int panel, int inner) {
+extern "C" int flashrt_out_rows(void* stream, uint8_t* x, uint8_t* w, uint8_t* tmp,
+                            uint8_t* out, int split, int n, int panel, int inner, int rows) {
 #define DIRECT(N, P, I) if (split == 1 && n == N && panel == P && inner == I) { \
-    action_out::action_out_950<N, P, I><<<1024 / N, nullptr, stream>>>(x, w, out); return 0; }
+    if (rows == 10) action_out::action_out_950<N, P, I, 10><<<1024 / N, nullptr, stream>>>(x, w, out); \
+    else if (rows == 50) action_out::action_out_950<N, P, I, 50><<<1024 / N, nullptr, stream>>>(x, w, out); \
+    else return 1; \
+    return 0; }
     DIRECT(32, 256, 64)
     DIRECT(32, 256, 128)
     DIRECT(32, 256, 256)
@@ -27,7 +30,7 @@ extern "C" int flashrt_out(void* stream, uint8_t* x, uint8_t* w, uint8_t* tmp,
     DIRECT(64, 512, 128)
     DIRECT(64, 1024, 128)
 #undef DIRECT
-    if (!tmp || inner != (split == 8 ? 64 : 128) || n != 32 * split || panel != 256) return 1;
+    if (rows != 50 || !tmp || inner != (split == 8 ? 64 : 128) || n != 32 * split || panel != 256) return 1;
     switch (split) {
         case 2: out_split<2><<<32, nullptr, stream>>>(x, w, tmp, out); break;
         case 4: out_split<4><<<32, nullptr, stream>>>(x, w, tmp, out); break;

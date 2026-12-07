@@ -1,10 +1,11 @@
 """CPU contracts for action QKV panel packing, dispatch and KV bounds."""
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
 
-from flash_rt.npu.core.native_kernels import ActionQKV950, _check_decoder_cache
+from flash_rt.npu.core.native_kernels import _NativeLibrary, ActionQKV950, _check_decoder_cache
 from flash_rt.npu.models.pi05 import fast
 
 
@@ -33,9 +34,11 @@ def test_action_qkv_pairs_rotary_channels_and_pads_each_head(monkeypatch, half):
         assert torch.count_nonzero(cols[:, width:]) == 0
 
 
-def test_action_qkv_rejects_wrong_rows_before_launch():
+@pytest.mark.parametrize("chunk", [10, 50])
+def test_action_qkv_rejects_wrong_rows_before_launch(chunk):
     kernel = ActionQKV950.__new__(ActionQKV950)
-    with pytest.raises(ValueError, match="50,1024"):
+    kernel.chunk = chunk
+    with pytest.raises(ValueError, match=f"{chunk},1024"):
         kernel(torch.empty(49, 1024), None, None, None, None, None, 0)
 
 
@@ -79,3 +82,12 @@ def test_action_qkv_writes_suffix_before_attention(monkeypatch):
         prefix_len=2, chunk=50, cos_t="cos", sin_t="sin", ada_kernel=ada,
         rope_kernel=lambda *args: pytest.fail("duplicate RoPE"), attention_kernel=attention)
     assert result == 6
+
+
+def test_qkv_dispatch_uses_matching_row_specialization(monkeypatch):
+    library = Mock()
+    monkeypatch.setattr(_NativeLibrary, "__init__", lambda self: setattr(self, "library", library))
+    assert ActionQKV950().launch is library.flashrt_npu_action_qkv
+    assert ActionQKV950(chunk=10).launch is library.flashrt_npu_action_qkv_10
+    with pytest.raises(ValueError, match="10 or 50"):
+        ActionQKV950(chunk=11)

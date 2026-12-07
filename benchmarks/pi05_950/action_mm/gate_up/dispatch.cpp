@@ -17,6 +17,7 @@ __aicore__ inline void fetch(LocalTensor<bfloat16_t> b1, GlobalTensor<bfloat16_t
 template<bool Reuse, int panel>
 __aicore__ inline void project(GM_ADDR input, GM_ADDR packed) {
     using namespace cube;
+    constexpr int rows = 50, m = 64;
     static_assert(panel == 256 || panel == 512);
     constexpr int panels = depth / panel;
     GlobalTensor<bfloat16_t> x, w;

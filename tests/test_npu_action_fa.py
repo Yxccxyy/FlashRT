@@ -11,7 +11,9 @@ from flash_rt.npu.models.pi05 import fast
 
 @pytest.mark.parametrize("chunk,length,expected", [
     (50, 640, False), (50, 641, True), (50, 716, True),
-    (50, 768, True), (50, 769, False), (10, 716, False),
+    (50, 768, True), (50, 769, False), (10, 716, True),
+    (10, 522, False), (10, 523, True), (10, 640, True), (10, 641, True),
+    (10, 778, True), (10, 779, False), (20, 716, False),
 ])
 def test_action_fa_range(chunk, length, expected):
     assert ActionFA950.supports(chunk, length) is expected
@@ -19,6 +21,7 @@ def test_action_fa_range(chunk, length, expected):
 
 def test_cpu_buffers_never_reach_pointer_abi():
     op = ActionFA950.__new__(ActionFA950)
+    op.chunk = 50
     q = torch.empty(50, 2048, dtype=torch.bfloat16)
     k = torch.empty(716, 256, dtype=torch.bfloat16)
     with pytest.raises(ValueError, match="BF16 NPU"):
@@ -32,6 +35,7 @@ def test_graph_owns_padding(monkeypatch, total, available, padded):
     from flash_rt.npu.models.pi05.captured import _CapturedRunner
 
     op = ActionFA950.__new__(ActionFA950)
+    op.chunk = 50
     op.launch_padded = Mock() if available else None
     monkeypatch.setattr(fast, "DEC_L", 1)
     monkeypatch.setattr(fast, "make_rope_tables", lambda *a, **kw: (None, None))
@@ -48,6 +52,7 @@ def test_graph_owns_padding(monkeypatch, total, available, padded):
 
 def test_padded_launch_requires_full_storage_but_passes_live_length(monkeypatch):
     op = ActionFA950.__new__(ActionFA950)
+    op.chunk = 50
     op.launch_padded = Mock(return_value=0)
     bound = op.bind_padded(50, 716)
     device = SimpleNamespace(type="npu")
@@ -102,3 +107,38 @@ def test_decoder_routes_only_live_kv(monkeypatch, total, route):
     assert k.shape == v.shape == (800 if route == "explicit" else total, 256)
     assert k.data_ptr() == v.data_ptr() == cache.data_ptr()
     assert heads == ([8, 1] if route == "fallback" else [])
+
+
+@pytest.mark.parametrize("length,capacity", [(523, 640), (640, 640), (641, 768), (778, 896)])
+def test_short_fa_dispatch(monkeypatch, length, capacity):
+    import ctypes
+    from flash_rt.npu.core import abi
+
+    library = SimpleNamespace(flashrt_npu_action_fa_10=Mock(return_value=0),
+                              flashrt_npu_action_fa_padded_10=Mock(return_value=0),
+                              flashrt_npu_action_fa_padded_valid_10=Mock(return_value=0))
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: library)
+    monkeypatch.setattr(abi, "verify", lambda *a, **kw: None)
+    op = ActionFA950(chunk=10)
+    assert op.bind_padded(50, 716) is None
+    assert op.bind_padded(10, length).capacity == capacity
+    device = SimpleNamespace(type="npu")
+
+    def tensor(shape, ptr):
+        return SimpleNamespace(shape=shape, size=lambda i: shape[i], device=device,
+                               dtype=torch.bfloat16, is_contiguous=lambda: True, data_ptr=lambda: ptr)
+
+    monkeypatch.setattr(torch, "empty_like", lambda x: tensor(x.shape, 4))
+    stream = SimpleNamespace(npu_stream=5)
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(current_stream=lambda _: stream), raising=False)
+    q = tensor((10, 2048), 1)
+    op(q, tensor((length, 256), 2), tensor((length, 256), 3))
+    library.flashrt_npu_action_fa_10.assert_called_once_with(5, 1, 2, 3, 4, length)
+    k, v = tensor((capacity, 256), 2), tensor((capacity, 256), 3)
+    op.bind_padded(10, length)(q, k, v)
+    library.flashrt_npu_action_fa_padded_10.assert_called_once_with(5, 1, 2, 3, 4, length)
+    valid = SimpleNamespace(device=device, dtype=torch.int32, numel=lambda: 1, data_ptr=lambda: 6)
+    op.bind_padded(10, length, valid)(q, k, v)
+    library.flashrt_npu_action_fa_padded_valid_10.assert_called_once_with(5, 1, 2, 3, 4, length, 6)
+    with pytest.raises(ValueError, match="BF16 NPU"):
+        op.bind_padded(10, length)(tensor((50, 2048), 1), k, v)

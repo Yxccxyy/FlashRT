@@ -1,8 +1,10 @@
 """CPU contracts for the fixed Pi0.5 action attention output projection."""
+from unittest.mock import Mock
+
 import pytest
 import torch
 
-from flash_rt.npu.core.native_kernels import ActionOut950
+from flash_rt.npu.core.native_kernels import _NativeLibrary, ActionOut950
 from flash_rt.npu.models.pi05 import fast
 
 
@@ -44,7 +46,18 @@ def test_generic_action_out_keeps_dense_linear(rows):
                        torch.nn.functional.linear(x, w))
 
 
-def test_fixed_action_out_rejects_wrong_rows_before_launch():
+@pytest.mark.parametrize("chunk", [10, 50])
+def test_fixed_action_out_rejects_wrong_rows_before_launch(chunk):
     kernel = ActionOut950.__new__(ActionOut950)
-    with pytest.raises(ValueError, match="50,2048"):
+    kernel.chunk = chunk
+    with pytest.raises(ValueError, match=f"{chunk},2048"):
         kernel(torch.empty(49, 2048, dtype=torch.bfloat16), None)
+
+
+def test_out_dispatch_uses_matching_row_specialization(monkeypatch):
+    library = Mock()
+    monkeypatch.setattr(_NativeLibrary, "__init__", lambda self: setattr(self, "library", library))
+    assert ActionOut950().launch is library.flashrt_npu_action_out
+    assert ActionOut950(chunk=10).launch is library.flashrt_npu_action_out_10
+    with pytest.raises(ValueError, match="10 or 50"):
+        ActionOut950(chunk=11)

@@ -54,8 +54,8 @@ def kv_diff(a, b):
                 if part == "prefix":
                     x, y = x[:a.prefix_len], y[:a.prefix_len]
                 else:
-                    x = x[a.prefix_len:a.prefix_len + 50]
-                    y = y[b.prefix_len:b.prefix_len + 50]
+                    x = x[a.prefix_len:a.prefix_len + a.chunk]
+                    y = y[b.prefix_len:b.prefix_len + b.chunk]
                 diff = compare(x.cpu().float().numpy(), y.cpu().float().numpy())
                 maximum = max(maximum, diff["max_abs"])
                 if first is None and not diff["bitwise"]:
@@ -90,7 +90,7 @@ def boundaries(exact, fixed, graphs, sample, out):
             raise AssertionError("Expected native FA and the current device-side prefix length")
         a = exact.infer(obs, noise=noise)
         b = fixed.infer(obs, noise=noise)
-        custom = exact.wfast["action_fa_kernel"].supports(50, 512 + n + 50)
+        custom = exact.wfast["action_fa_kernel"].supports(runner.chunk, 512 + n + runner.chunk)
         record = dict(length=n, capacity=cap, exact_custom_action_fa=custom,
                       kv=kv_diff(exact._active_runner, runner),
                       **{key: compare(a[key], b[key]) for key in OUTPUTS})
@@ -200,6 +200,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("checkpoint", "data", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--horizon", type=int, choices=(10, 50), default=10)
     parser.add_argument("--frames", type=int, help="Use only the first N real frames")
     parser.add_argument("--no-profile", action="store_true")
     parser.add_argument("--require-bitwise", action="store_true",
@@ -220,7 +221,7 @@ def main():
     torch.manual_seed(17)
     start = perf_counter()
     model = flash_rt.load_model(str(args.checkpoint), config="pi05", hardware="npu",
-                                precision="bf16", use_fp8=False, action_horizon=50,
+                                precision="bf16", use_fp8=False, action_horizon=args.horizon,
                                 num_steps=10, num_views=2)
     torch.npu.synchronize()
     fixed = model.pipeline
@@ -232,7 +233,7 @@ def main():
     exact._runners, exact._fixed_runners, exact._lat, exact._active_runner = {}, {}, [], None
     mega = getattr(fixed._prefix_projection, "gemma_block", None) is not None
     lib = Path(fixed._prefix_projection.library._name)
-    summary = dict(load_with_buckets_s=perf_counter() - start, mega=mega,
+    summary = dict(horizon=args.horizon, load_with_buckets_s=perf_counter() - start, mega=mega,
                    card=os.getenv("ASCEND_RT_VISIBLE_DEVICES"),
                    library_sha256=hashlib.sha256(lib.read_bytes()).hexdigest())
     print("loaded", summary, flush=True)
@@ -242,7 +243,7 @@ def main():
     rng = np.random.default_rng(19)
     frames = [({"images": [_decode_image(r[k]) for k in ("image", "wrist_image")]},
                (np.asarray(r["state"], np.float32) - mean) / (std + 1e-8),
-               rng.standard_normal((50, 32), dtype=np.float32)) for r in rows]
+               rng.standard_normal((args.horizon, 32), dtype=np.float32)) for r in rows]
     summary["frames"] = len(frames)
     summary.update(replay(exact, fixed, graphs, prompt, frames, args.out))
     print("real", summary["warm"], flush=True)

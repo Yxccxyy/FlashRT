@@ -1,5 +1,7 @@
 # π0.5 动作输入、速度投影与 Euler 更新
 
+当前实现同时支持 10 和 50 行。M=10 的输入投影使用 16 行分块，输出投影只需一个 Cube 块，两个 Vector 分别处理 8 行和 2 行。下文为 M=50 历史测量，复测硬件计数时传 `bash profile.sh 50`。
+
 950DT，动作长度 50，沿用 `FLASHRT_NPU_FUSED_OPS=1`。其他长度走原有实现。10 轮去噪、均值和标准差反归一化时，这部分从 52 次 CANN 调用变为 20 次自研调用。动作专家内部的 Attention、QKV、O 和 MLP 保持原实现。
 
 | 阶段 | 原调用次数 | 当前调用次数 |
@@ -48,7 +50,7 @@ Vector 将速度提升为 FP32，先乘步长再相减。最后一轮直接写�
 bash scripts/npu/build_950.sh
 J=benchmarks/pi05_950/action_tail
 python -m pytest -q tests/test_npu_action_tail.py
-python "$J/measure.py" --out /tmp/action_tail.json
+python "$J/measure.py" --horizon 50 --out /tmp/action_tail.json
 bash "$J/profile.sh"
 ```
 

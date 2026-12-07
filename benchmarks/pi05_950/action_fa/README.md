@@ -1,10 +1,27 @@
 # π0.5 动作专家 FlashAttention · Ascend 950DT
 
-**当前图回放采用 [13 核三缓冲](buffering/README.md)**。下文保留初版 13 核双缓冲与 CANN 的对照数据。另有 [Split-KV 实验](split/README.md)，未启用。
+## 10 步动作
+
+双相机、B=1 时，10 个动作位置与 8 个查询头组成 80 行。每个 Cube 处理 16 行，与两个 Vector 共用一组流水，5 组刚好覆盖全部查询。每组沿 K/V 按 128 行分块，采用三缓冲。每个查询只在本组内归约，保留 CANN 的累加顺序。精确长度图覆盖 523–778 行 K/V，缓存按 128 行对齐。固定桶在搬入 L1 时跳过填充，动作行紧接有效前缀。
+
+共享物理卡 3，950DT BF16，666 行前缀和 10 行动作，固定桶容量 672 行前缀。用 18 层不同的 K/V 缓存交替回放，预热 10 轮后统计 100 轮中位数，每次回放耗时除以 18。CANN 精确长度为 16.385 μs，自研精确长度为 6.674 μs，固定桶为 6.867 μs。另测双缓冲与静态六面板，典型长度收益均小于 0.03 μs。
+
+在仓库根目录加载 CANN 环境并指定 950 库后复测。精确长度覆盖 256 种长度、两种输入幅度和 BF16 舍入中点。固定桶用 4 张图随机切换全部 192 种文本长度，填充区写入 NaN。两项检查均与 CANN 精确长度输出逐位一致。
+
+```bash
+J=benchmarks/pi05_950/action_fa
+python "$J/check.py" --horizon 10
+python "$J/check_fixed.py" --horizon 10
+python "$J/measure_short.py"
+```
+
+## 50 步动作
+
+**图回放采用 [13 核三缓冲](buffering/README.md)**。下文保留初版 13 核双缓冲与 CANN 的对照数据。另有 [Split-KV 实验](split/README.md)，未启用。
 
 在双相机 `state_prompt_mode="fixed"` 路径中，50 行动作 KV 在全局缓存中的起始地址由桶容量决定。每次回放由一个设备端 int32 标量给出有效前缀长度。Cube 搬入 L1 时跳过中间填充，紧接有效前缀放置动作行，使 Softmax 和 PV 的归约分组与精确长度路径一致。有效前缀加动作总共需要 5 或 6 个 128 行块。无需额外的缓存整理算子。
 
-运行 `python benchmarks/pi05_950/action_fa/check_fixed.py` 可检查全部 192 种文本长度。脚本只捕获 4 张图，在同一张图中随机切换长度，把填充和尾部写成 NaN，逐位比较精确长度结果。
+运行 `python benchmarks/pi05_950/action_fa/check_fixed.py --horizon 50` 可检查全部 192 种文本长度。脚本只捕获 4 张图，在同一张图中随机切换长度，把填充和尾部写成 NaN，逐位比较精确长度结果。
 
 ## 初版实现
 
@@ -80,12 +97,12 @@ R=$(mktemp -d "$D/runtime/fa.XXXXXXXX")
 args=(--checkpoint "$FLASH_RT_PI05_CKPT" --data "$D/runtime/data")
 bash scripts/npu/build_950.sh
 bash "$J/build.sh"
-python "$J/check.py"
+python "$J/check.py" --horizon 50
 python "$J/measure.py" --out "$R/micro.json"
 python "$J/paired_tiles.py" "${args[@]}" --out "$R/tiles"
 python "$D/paired_fusions.py" fa "${args[@]}" --out "$R/paired"
 python "$D/paired_fusions.py" fa --new-first "${args[@]}" --out "$R/reverse"
-python "$D/measure.py" "${args[@]}" --out "$R/serving" --profile "$R/serving/trace"
+python "$D/measure.py" --horizon 50 "${args[@]}" --out "$R/serving" --profile "$R/serving/trace"
 python "$D/cann_inventory.py" "$R/serving/trace"
 for f in tokens.json actions.npy raw_reference.npy; do
     cmp "$D/baseline/$f" "$R/serving/$f"

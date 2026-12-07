@@ -24,10 +24,11 @@ __aicore__ inline void biasToBt(LocalTensor<float> bt, LocalTensor<float> src) {
 
 // Each Cube produces 32 of the 1024 columns. Keep the input projection
 // in FP32, including the initial bias in the Cube accumulator.
+template<int Rows>
 __global__ __aicore__ void action_input_950(GM_ADDR input, GM_ADDR packed, GM_ADDR bias, GM_ADDR out) {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIC_ONLY);
     if ASCEND_IS_AIC {
-        constexpr int m = 64, n = 32, k = 32;
+        constexpr int m = (Rows + 15) / 16 * 16, n = 32, k = 32;
         const int col = GetBlockIdx() * n;
         GlobalTensor<float> x, w, b, y;
         x.SetGlobalBuffer((__gm__ float*)input);
@@ -41,7 +42,7 @@ __global__ __aicore__ void action_input_950(GM_ADDR input, GM_ADDR packed, GM_AD
         LocalTensor<float> b2(TPosition::B2, 0, n * k);
         LocalTensor<float> bt(TPosition::C2, 0, n);
         LocalTensor<float> acc(TPosition::CO1, 0, m * n);
-        loadNz<float, m, k>(a1, x, 50);
+        loadNz<float, m, k>(a1, x, Rows);
         DataCopy(b1, w, n * k);
         DataCopy(c1, b, n);
         SetFlag<HardEvent::MTE2_MTE1>(0);
@@ -64,7 +65,7 @@ __global__ __aicore__ void action_input_950(GM_ADDR input, GM_ADDR packed, GM_AD
         SetFlag<HardEvent::M_FIX>(0);
         WaitFlag<HardEvent::M_FIX>(0);
         FixpipeParamsC310<CO2Layout::ROW_MAJOR> f{};
-        f.mSize = 50;
+        f.mSize = Rows;
         f.nSize = n;
         f.srcStride = m;
         f.dstStride = 1024;
@@ -188,19 +189,20 @@ __aicore__ inline void update(GM_ADDR state, GM_ADDR output, GM_ADDR scale, GM_A
     }
 }
 
-template<bool Final, bool Quantile = false>
+template<int Rows, bool Final, bool Quantile = false>
 __global__ __aicore__ void action_update_950(GM_ADDR input, GM_ADDR packed, GM_ADDR bias,
         GM_ADDR state, GM_ADDR output, GM_ADDR scale, GM_ADDR offset, GM_ADDR robot, float dt) {
-    // Four row tiles (12, 12, 12, 14) keep the entire K reduction local.
+    // A single tile covers ten actions. The longer horizon uses 12/12/12/14.
+    static_assert(Rows == 10 || Rows == 50);
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
     if ASCEND_IS_AIC {
         const int block = GetBlockIdx();
-        velocity(input, packed, bias, block * 12, block == 3 ? 14 : 12);
+        velocity(input, packed, bias, block * 12, Rows == 10 ? 10 : (block == 3 ? 14 : 12));
     }
     if ASCEND_IS_AIV {
         const int block = GetBlockIdx() / 2;
         const int row = block * 12 + GetSubBlockIdx() * 8;
-        const int rows = GetSubBlockIdx() == 0 ? 8 : (block == 3 ? 6 : 4);
+        const int rows = GetSubBlockIdx() == 0 ? 8 : (Rows == 10 ? 2 : (block == 3 ? 6 : 4));
         update<Final, Quantile>(state, output, scale, offset, robot, dt, row, rows);
     }
 }
@@ -208,18 +210,35 @@ __global__ __aicore__ void action_update_950(GM_ADDR input, GM_ADDR packed, GM_A
 
 extern "C" int flashrt_npu_action_input(void* stream, uint8_t* x, uint8_t* w, uint8_t* b, uint8_t* out) {
     if (!x || !w || !b || !out) return 1;
-    action_tail::action_input_950<<<32, nullptr, stream>>>(x, w, b, out);
+    action_tail::action_input_950<50><<<32, nullptr, stream>>>(x, w, b, out);
     return 0;
 }
-extern "C" int flashrt_npu_action_update(void* stream, uint8_t* x, uint8_t* w, uint8_t* b,
+extern "C" int flashrt_npu_action_input_10(void* stream, uint8_t* x, uint8_t* w, uint8_t* b, uint8_t* out) {
+    if (!x || !w || !b || !out) return 1;
+    action_tail::action_input_950<10><<<32, nullptr, stream>>>(x, w, b, out);
+    return 0;
+}
+
+template<int Rows>
+static int launch_action_update(void* stream, uint8_t* x, uint8_t* w, uint8_t* b,
         uint8_t* state, uint8_t* out, uint8_t* scale, uint8_t* offset, uint8_t* robot, float dt, int mode) {
     if (!x || !w || !b || !state || !out || !(dt > 0 && dt <= 1) || mode < 0 || mode > 2 ||
         (mode && (!scale || !offset || !robot))) return 1;
+    constexpr int blocks = Rows == 10 ? 1 : 4;
     if (!mode)
-        action_tail::action_update_950<false><<<4, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
+        action_tail::action_update_950<Rows, false><<<blocks, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
     else if (mode == 1)
-        action_tail::action_update_950<true><<<4, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
+        action_tail::action_update_950<Rows, true><<<blocks, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
     else
-        action_tail::action_update_950<true, true><<<4, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
+        action_tail::action_update_950<Rows, true, true><<<blocks, nullptr, stream>>>(x, w, b, state, out, scale, offset, robot, dt);
     return 0;
+}
+
+extern "C" int flashrt_npu_action_update(void* stream, uint8_t* x, uint8_t* w, uint8_t* b,
+        uint8_t* state, uint8_t* out, uint8_t* scale, uint8_t* offset, uint8_t* robot, float dt, int mode) {
+    return launch_action_update<50>(stream, x, w, b, state, out, scale, offset, robot, dt, mode);
+}
+extern "C" int flashrt_npu_action_update_10(void* stream, uint8_t* x, uint8_t* w, uint8_t* b,
+        uint8_t* state, uint8_t* out, uint8_t* scale, uint8_t* offset, uint8_t* robot, float dt, int mode) {
+    return launch_action_update<10>(stream, x, w, b, state, out, scale, offset, robot, dt, mode);
 }

@@ -5,14 +5,15 @@
 namespace action_qkv {
 namespace cube {
 using namespace AscendC;
-constexpr int rows = 50, m = 64, depth = 1024, inner = 128;
+constexpr int depth = 1024, inner = 128;
 constexpr FixpipeConfig rowMajorUb = {CO2Layout::ROW_MAJOR, true};
 
-template<int N>
+template<int rows, int N>
 __aicore__ inline void publish(LocalTensor<float> acc) {
     // Split on a 512-byte L0C boundary. Round to BF16 before FP32 RoPE.
-    constexpr int first = 24;
-    LocalTensor<bfloat16_t> ub(TPosition::VECCALC, 0, (rows - first) * N);
+    constexpr int m = (rows + 15) / 16 * 16;
+    constexpr int first = firstRows<rows>;
+    LocalTensor<bfloat16_t> ub(TPosition::VECCALC, 0, (first > rows - first ? first : rows - first) * N);
     FixpipeParamsC310<CO2Layout::ROW_MAJOR> p{};
     p.mSize = first;
     p.nSize = N;
@@ -28,24 +29,25 @@ __aicore__ inline void publish(LocalTensor<float> acc) {
     CrossCoreSetFlag<4, PIPE_FIX>(16);
 }
 
-template<int N, int Panel>
+template<int rows, int N, int Panel>
 __aicore__ inline void project(GM_ADDR input, GM_ADDR packed) {
     static_assert(Panel == 128 || Panel == 256 || Panel == 512);
+    constexpr int m = (rows + 15) / 16 * 16;
     LocalTensor<float> acc(TPosition::CO1, 0, m * N);
-    action_mm::project50<depth, N, Panel, inner>(input, packed, acc);
-    publish<N>(acc);
+    action_mm::project<rows, depth, N, Panel, inner>(input, packed, acc);
+    publish<rows, N>(acc);
 }
 }  // namespace cube
 
-template<int Half, int Panel>
+template<int Half, int Panel, int Rows = 50>
 __global__ __aicore__ void action_qkv_950(GM_ADDR x, GM_ADDR w, GM_ADDR cosine, GM_ADDR sine,
                                          GM_ADDR q, GM_ADDR keys, GM_ADDR values, int prefix) {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
     if ASCEND_IS_AIC {
-        cube::project<2 * Half, Panel>(x, w);
+        cube::project<Rows, 2 * Half, Panel>(x, w);
     }
     if ASCEND_IS_AIV {
-        consume<Half>(cosine, sine, q, keys, values, prefix);
+        consume<Half, Rows>(cosine, sine, q, keys, values, prefix);
     }
 }
 }  // namespace action_qkv

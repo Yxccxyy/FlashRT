@@ -35,10 +35,10 @@ __aicore__ inline void sum_slices(__ubuf__ float* src, __ubuf__ bfloat16_t* dst,
 }
 }  // namespace vec
 
-// The launcher supplies 32 Cube + 64 Vector cores and 50 rows. The
+// The launcher supplies 32 Cube + 64 Vector cores. The
 // workspace is [S, rows, 1024]. Distribute whole FP32 registers over AIVs
-// so each writes one contiguous, aligned span of 12 or 13 registers.
-template<int S>
+// so each writes one contiguous, aligned span.
+template<int S, int MaxRows = 50>
 __aicore__ inline void reduce(GM_ADDR partial, GM_ADDR output, int rows) {
     using namespace AscendC;
     static_assert(S == 2 || S == 4 || S == 8);
@@ -46,7 +46,7 @@ __aicore__ inline void reduce(GM_ADDR partial, GM_ADDR output, int rows) {
     const int first = core * rows / 4;
     const int vectors = (core + 1) * rows / 4 - first;
     const int count = vectors * 64;
-    constexpr int capacity = 13 * 64;
+    constexpr int capacity = ((MaxRows + 3) / 4) * 64;
     GlobalTensor<float> src;
     GlobalTensor<bfloat16_t> dst;
     src.SetGlobalBuffer((__gm__ float*)partial);

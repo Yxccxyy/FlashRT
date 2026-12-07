@@ -1,4 +1,4 @@
-// Pi0.5 action MQA on 950DT. All 400 query rows share one K/V head.
+// Pi0.5 action MQA on 950DT. All query rows share one K/V head.
 #pragma once
 #include "kernel_operator.h"
 

@@ -5,12 +5,11 @@
 namespace action_down {
 namespace cube {
 using namespace AscendC;
-constexpr int paddedM = 64;
 constexpr int width = 1024;
 constexpr int panelK = 256;
 constexpr FixpipeConfig rowMajorGm = {CO2Layout::ROW_MAJOR, false};
 
-template<int N>
+template<int N, int paddedM>
 __aicore__ inline void fetch(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t> b1,
                              GlobalTensor<bfloat16_t> x, GlobalTensor<bfloat16_t> w,
                              int rows, int depth, int i) {
@@ -30,7 +29,7 @@ __aicore__ inline void fetch(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t>
 
 }  // namespace cube
 
-template<int S>
+template<int S, int paddedM = 64>
 __aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR dest, int rows, int depth) {
     using namespace cube;
     static_assert(S == 1 || S == 2 || S == 4 || S == 8);
@@ -51,9 +50,9 @@ __aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR dest, int 
 
     // Even the shortest slice (512) has two panels. Overlap the next
     // GM read with the current panel's L0 loads and matrix products.
-    fetch<n>(a1, b1, x, w, rows, depth, 0);
+    fetch<n, paddedM>(a1, b1, x, w, rows, depth, 0);
     for (int i = 0; i < panels; ++i) {
-        if (i + 1 < panels) fetch<n>(a1, b1, x, w, rows, depth, i + 1);
+        if (i + 1 < panels) fetch<n, paddedM>(a1, b1, x, w, rows, depth, i + 1);
         const int slot = i & 1;
         WaitFlag<HardEvent::MTE2_MTE1>(slot);
 #pragma unroll

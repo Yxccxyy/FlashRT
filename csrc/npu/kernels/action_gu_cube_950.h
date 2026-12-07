@@ -1,16 +1,18 @@
 // One Cube computes the same 128 output columns of Gate and Up for all
-// 50 actions. Keep the complete input in L1 and stream paired NZ weights.
+// actions. Keep the complete input in L1 and stream paired NZ weights.
 #pragma once
 #include "action_mm_950.h"
 
 namespace action_gu {
 namespace cube {
 using namespace AscendC;
-constexpr int rows = 50, m = 64, n = 128, depth = 1024;
+constexpr int n = 128, depth = 1024;
 constexpr int inner = 128;
 constexpr FixpipeConfig ubConfig = {CO2Layout::ROW_MAJOR, true};
 
+template<int rows = 50>
 __aicore__ inline void publish(LocalTensor<float> acc, int part) {
+    constexpr int m = (rows + 15) / 16 * 16;
     // Two single-destination writes allow Fixpipe to round FP32 to BF16
     // before GeGLU. Split columns to keep both L0C offsets aligned.
     constexpr int halfCols = n / 2;
@@ -39,9 +41,10 @@ __aicore__ inline void load_weight(LocalTensor<bfloat16_t> dst, GlobalTensor<bfl
     DataCopy(dst, w[id * n * panel], n * panel);
 }
 
-template<int Slots, bool StreamA, bool Ordered, int Preload>
+template<int Slots, bool StreamA, bool Ordered, int Preload, int rows>
 __aicore__ inline void issue(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t> b1,
                              GlobalTensor<bfloat16_t> x, GlobalTensor<bfloat16_t> w, int i) {
+    constexpr int m = (rows + 15) / 16 * 16;
     const int slot = i % Slots;
     if (i >= Slots) WaitFlag<HardEvent::MTE1_MTE2>(slot);
     if (StreamA ? i % 2 == 0 : i == 0) {
@@ -62,14 +65,17 @@ __aicore__ inline void issue(LocalTensor<bfloat16_t> a1, LocalTensor<bfloat16_t>
 }  // namespace cube
 
 // Negative Preload selects standalone GU, whose input is already available.
-template<int Slots, bool StreamA, bool Ordered, int Preload = -1>
+template<int Slots, bool StreamA, bool Ordered, int Preload = -1, int rows = 50>
 __aicore__ inline void produce(GM_ADDR input, GM_ADDR packed) {
     using namespace cube;
-    static_assert(Slots >= 2 && Slots <= 6);
+    static_assert(rows == 10 || rows == 50);
+    constexpr int m = (rows + 15) / 16 * 16;
+    static_assert(Slots >= 2 && Slots <= 7);
+    static_assert((m * depth + Slots * n * panel) * sizeof(bfloat16_t) <= 512 * 1024);
     GlobalTensor<bfloat16_t> x, w;
     x.SetGlobalBuffer((__gm__ bfloat16_t*)input);
     w.SetGlobalBuffer((__gm__ bfloat16_t*)packed + GetBlockIdx() * 2 * depth * n);
-    // Each slot holds 64 KiB. A occupies 128 KiB, leaving room for six slots.
+    // Each slot holds 64 KiB. A occupies 32 KiB for M=10 and 128 KiB for M=50.
     LocalTensor<bfloat16_t> a1(TPosition::A1, 0, m * depth);
     LocalTensor<bfloat16_t> b1(TPosition::B1, m * depth * sizeof(bfloat16_t), Slots * n * panel);
     LocalTensor<bfloat16_t> a2(TPosition::A2, 0, m * panel);
@@ -86,11 +92,11 @@ __aicore__ inline void produce(GM_ADDR input, GM_ADDR packed) {
         CrossCoreWaitFlag<4, PIPE_MTE2>(18);
     }
 #pragma unroll
-    for (int i = 0; i < Slots - 1; ++i) issue<Slots, StreamA, Ordered, Preload>(a1, b1, x, w, i);
+    for (int i = 0; i < Slots - 1; ++i) issue<Slots, StreamA, Ordered, Preload, rows>(a1, b1, x, w, i);
 #pragma unroll
     for (int i = 0; i < tasks; ++i) {
         const int future = i + Slots - 1;
-        if (future < tasks) issue<Slots, StreamA, Ordered, Preload>(a1, b1, x, w, future);
+        if (future < tasks) issue<Slots, StreamA, Ordered, Preload, rows>(a1, b1, x, w, future);
         const int slot = i % Slots;
         const int part = i % 2;
         const int k = i / 2 * panel;
@@ -117,7 +123,7 @@ __aicore__ inline void produce(GM_ADDR input, GM_ADDR packed) {
         if (k + panel == depth) {
             SetFlag<HardEvent::M_FIX>(part);
             WaitFlag<HardEvent::M_FIX>(part);
-            publish(acc, part);
+            publish<rows>(acc, part);
         }
     }
 }

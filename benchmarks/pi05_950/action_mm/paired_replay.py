@@ -19,7 +19,7 @@ def profile_pair(out, old, new, prompt, frame, summarize):
     from torch_npu import profiler
 
     obs, state = frame
-    noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
+    noise = np.random.default_rng(19).standard_normal((old.chunk_size, 32), dtype=np.float32)
     reports = {"frame": 23}
     outputs = []
     for name, pipe in (("old", old), ("new", new)):
@@ -79,7 +79,7 @@ def restore_action_qkv(weights, fast):
 
 def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
          keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False,
-         compare_encoder_out=False, compare_latest=None, keep_prefill=False, argv=None):
+         compare_encoder_out=False, compare_latest=None, keep_prefill=False, argv=None, horizon=50):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -105,7 +105,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     torch.set_num_threads(8)
     torch.manual_seed(17)
     model = flash_rt.load_model(str(args.checkpoint), config="pi05", hardware="npu",
-                                precision="bf16", use_fp8=False, action_horizon=50,
+                                precision="bf16", use_fp8=False, action_horizon=horizon,
                                 num_steps=10, num_views=2)
     new = model.pipeline
     # Keep each historical comparison on its original attention and projection paths.
@@ -161,7 +161,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     for phase in ("warmup", "timed"):
         rng = np.random.default_rng(19)
         for i, (obs, state) in enumerate(frames):
-            noise = rng.standard_normal((50, 32), dtype=np.float32)
+            noise = rng.standard_normal((horizon, 32), dtype=np.float32)
             order = [("old", old), ("new", new)]
             if bool(i % 2) != args.new_first:
                 order.reverse()
@@ -183,7 +183,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
         writer = csv.DictWriter(f, fieldnames=records[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
-    summary = dict(card=os.environ["ASCEND_RT_VISIBLE_DEVICES"], frames=len(records),
+    summary = dict(horizon=horizon, card=os.environ["ASCEND_RT_VISIBLE_DEVICES"], frames=len(records),
                    bitwise_equal=True, new_first=args.new_first, faster=sum(r["saved"] > 0 for r in records))
     for key in ("old", "new", "saved"):
         summary[key + "_ms"] = dict(zip(("p05", "p50", "p95", "max"),

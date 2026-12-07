@@ -211,14 +211,18 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
 
 
 class ActionQKV950(_Dispatch950, _NativeLibrary):
-    """Project 50 actions, rotate Q/K and append K/V after the observation prefix."""
+    """Project 10 or 50 actions, rotate Q/K and append K/V after the observation prefix."""
 
     HALF = 64
 
-    def __init__(self):
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_qkv
+            self.launch = (self.library.flashrt_npu_action_qkv_10 if chunk == 10
+                           else self.library.flashrt_npu_action_qkv)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 8 + [C.c_int]
@@ -226,15 +230,15 @@ class ActionQKV950(_Dispatch950, _NativeLibrary):
 
     def __call__(self, x, packed, cos, sin, keys, values, prefix):
         import torch
-        if (x.shape != (50, 1024) or x.device.type != "npu"
+        if (x.shape != (self.chunk, 1024) or x.device.type != "npu"
                 or x.dtype != torch.bfloat16 or not x.is_contiguous()):
-            raise ValueError("expected contiguous BF16 NPU input [50,1024]")
+            raise ValueError(f"expected contiguous BF16 NPU input [{self.chunk},1024]")
         groups = (128 + self.HALF - 1) // self.HALF
         if (packed.shape != (10 * groups, 64, 2 * self.HALF, 16) or packed.device != x.device
                 or packed.dtype != x.dtype or not packed.is_contiguous()):
             raise ValueError("expected packed BF16 action QKV weights on the input device")
-        _check_decoder_cache(cos, sin, keys, values, prefix, 50, x.device)
-        query = x.new_empty((50, 2048))
+        _check_decoder_cache(cos, sin, keys, values, prefix, self.chunk, x.device)
+        query = x.new_empty((self.chunk, 2048))
         rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
                          *(t.data_ptr() for t in (x, packed, cos, sin, query, keys, values)), prefix)
         if rc:
@@ -243,34 +247,38 @@ class ActionQKV950(_Dispatch950, _NativeLibrary):
 
 
 class ActionFA950(_Dispatch950, _NativeLibrary):
-    """MQA for 50 actions, 8 query heads and one shared KV head."""
+    """MQA for 10 or 50 actions, 8 query heads and one shared KV head."""
 
-    def __init__(self):
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 action rows")
+        self.chunk = chunk
+        suffix = "_10" if chunk == 10 else ""
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_fa
+            self.launch = getattr(self.library, "flashrt_npu_action_fa" + suffix)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 5 + [C.c_int]
         self.launch.restype = C.c_int
-        self.launch_padded = getattr(self.library, "flashrt_npu_action_fa_padded", None)
+        self.launch_padded = getattr(self.library, "flashrt_npu_action_fa_padded" + suffix, None)
         if self.launch_padded is not None:
             self.launch_padded.argtypes = self.launch.argtypes
             self.launch_padded.restype = C.c_int
-        self.launch_padded_valid = getattr(self.library, "flashrt_npu_action_fa_padded_valid", None)
+        self.launch_padded_valid = getattr(self.library, "flashrt_npu_action_fa_padded_valid" + suffix, None)
         if self.launch_padded_valid is not None:
             self.launch_padded_valid.argtypes = self.launch.argtypes + [C.c_void_p]
             self.launch_padded_valid.restype = C.c_int
 
     @staticmethod
     def supports(chunk, length):
-        # Only specialize the validated six-panel KV range.
-        return chunk == 50 and 641 <= length <= 768
+        return ((chunk == 50 and 641 <= length <= 768)
+                or (chunk == 10 and 523 <= length <= 778))
 
     def bind_padded(self, chunk, length, valid=None):
         """Bind graph-owned KV storage and optional live two-view prefix length."""
         launch = self.launch_padded if valid is None else self.launch_padded_valid
-        if launch is None or not self.supports(chunk, length):
+        if launch is None or self.chunk != chunk or not self.supports(chunk, length):
             return None
         return _PaddedActionFA950(self, length, valid)
 
@@ -279,13 +287,13 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
 
     def _run(self, q, k, v, length, *, padded, valid=None):
         import torch
-        rows = _PaddedActionFA950.capacity if padded else length
-        if (q.shape != (50, 2048) or k.shape != (rows, 256) or v.shape != k.shape
+        rows = _panel_capacity(length) if padded else length
+        if (q.shape != (self.chunk, 2048) or k.shape != (rows, 256) or v.shape != k.shape
                 or not self.supports(q.size(0), length) or q.device.type != "npu"
                 or any(t.device != q.device or t.dtype != torch.bfloat16 or not t.is_contiguous()
                        for t in (q, k, v))):
-            expected = str(rows) if padded else "641..768"
-            raise ValueError(f"expected contiguous BF16 NPU Q [50,2048], K/V [{expected},256]")
+            expected = str(rows) if padded else ("523..778" if self.chunk == 10 else "641..768")
+            raise ValueError(f"expected contiguous BF16 NPU Q [{self.chunk},2048], K/V [{expected},256]")
         out = torch.empty_like(q)
         launch = self.launch_padded if padded else self.launch
         extra = ()
@@ -299,24 +307,37 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
         return out
 
 
+def _panel_capacity(length):
+    return (length + 127) // 128 * 128
+
+
 @dataclass(frozen=True)
 class _PaddedActionFA950:
     kernel: ActionFA950
     length: int
     valid: object = None
-    capacity = 768
+
+    @property
+    def capacity(self):
+        return _panel_capacity(self.length)
 
     def __call__(self, q, k, v):
         return self.kernel._run(q, k, v, self.length, padded=True, valid=self.valid)
 
 
 class ActionGU950(_Dispatch950, _NativeLibrary):
-    """Project 50 action tokens and apply tanh GeGLU on the paired Vector cores."""
+    """Project action tokens and apply tanh GeGLU on the paired Vector cores."""
 
-    def __init__(self):
+    chunk = 50
+
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_gu
+            self.launch = (self.library.flashrt_npu_action_gu_10 if chunk == 10
+                           else self.library.flashrt_npu_action_gu)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 4
@@ -324,13 +345,13 @@ class ActionGU950(_Dispatch950, _NativeLibrary):
 
     def __call__(self, x, packed):
         import torch
-        if (x.shape != (50, 1024) or x.device.type != "npu"
+        if (x.shape != (self.chunk, 1024) or x.device.type != "npu"
                 or x.dtype != torch.bfloat16 or not x.is_contiguous()):
-            raise ValueError("expected contiguous BF16 NPU input [50,1024]")
+            raise ValueError(f"expected contiguous BF16 NPU input [{self.chunk},1024]")
         if (packed.shape != (32, 2, 64, 128, 16) or packed.device != x.device
                 or packed.dtype != x.dtype or not packed.is_contiguous()):
             raise ValueError("expected packed BF16 action Gate/Up weights on the input device")
-        out = x.new_empty((50, 4096))
+        out = x.new_empty((self.chunk, 4096))
         rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
                          x.data_ptr(), packed.data_ptr(), out.data_ptr())
         if rc:
@@ -339,12 +360,18 @@ class ActionGU950(_Dispatch950, _NativeLibrary):
 
 
 class ActionAdaGU950(_Dispatch950, _NativeLibrary):
-    """Update the FP32 residual and run the 50-row MLP through GeGLU."""
+    """Update the FP32 residual and run the action MLP through GeGLU."""
 
-    def __init__(self):
+    chunk = 50
+
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_ada_gu
+            self.launch = (self.library.flashrt_npu_action_ada_gu_10 if chunk == 10
+                           else self.library.flashrt_npu_action_ada_gu)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 10
@@ -352,9 +379,9 @@ class ActionAdaGU950(_Dispatch950, _NativeLibrary):
 
     def __call__(self, residual, branch, gate, gamma, shift, packed):
         import torch
-        if (residual.shape != (50, 1024) or residual.device.type != "npu"
+        if (residual.shape != (self.chunk, 1024) or residual.device.type != "npu"
                 or residual.dtype != torch.float32 or not residual.is_contiguous()):
-            raise ValueError("expected contiguous FP32 NPU residual [50,1024]")
+            raise ValueError(f"expected contiguous FP32 NPU residual [{self.chunk},1024]")
         for name, t, dtype, shape in (
             ("branch", branch, torch.bfloat16, residual.shape),
             ("gate", gate, torch.bfloat16, (1024,)),
@@ -368,7 +395,7 @@ class ActionAdaGU950(_Dispatch950, _NativeLibrary):
         # Per-launch scratch can be recycled on the same stream after this kernel.
         norm = torch.empty_like(residual, dtype=torch.bfloat16)
         updated = torch.empty_like(residual)
-        hidden = branch.new_empty((50, 4096))
+        hidden = branch.new_empty((self.chunk, 4096))
         args = (residual, branch, gate, gamma, shift, packed, norm, updated, hidden)
         rc = self.launch(torch.npu.current_stream(residual.device).npu_stream,
                          *(t.data_ptr() for t in args))
@@ -378,14 +405,18 @@ class ActionAdaGU950(_Dispatch950, _NativeLibrary):
 
 
 class ActionOut950(_Dispatch950, _NativeLibrary):
-    """Fixed attention output projection for 50 actions on 950DT."""
+    """Fixed attention output projection for 10 or 50 actions on 950DT."""
 
     N = 32
 
-    def __init__(self):
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_out
+            self.launch = (self.library.flashrt_npu_action_out_10 if chunk == 10
+                           else self.library.flashrt_npu_action_out)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 4
@@ -393,13 +424,13 @@ class ActionOut950(_Dispatch950, _NativeLibrary):
 
     def __call__(self, x, packed):
         import torch
-        if (x.shape != (50, 2048) or x.device.type != "npu"
+        if (x.shape != (self.chunk, 2048) or x.device.type != "npu"
                 or x.dtype != torch.bfloat16 or not x.is_contiguous()):
-            raise ValueError("expected contiguous BF16 NPU input [50,2048]")
+            raise ValueError(f"expected contiguous BF16 NPU input [{self.chunk},2048]")
         if (packed.shape != (1024 // self.N, 128, self.N, 16)
                 or packed.device != x.device or packed.dtype != x.dtype or not packed.is_contiguous()):
             raise ValueError("expected packed BF16 action O weights on the input device")
-        out = x.new_empty((50, 1024))
+        out = x.new_empty((self.chunk, 1024))
         rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
                          packed.data_ptr(), out.data_ptr())
         if rc:
@@ -408,12 +439,18 @@ class ActionOut950(_Dispatch950, _NativeLibrary):
 
 
 class ActionDown950(_Dispatch950, _NativeLibrary):
-    """Fixed [50,4096] action projection with eight ordered FP32 partial sums."""
+    """Action projection with eight ordered FP32 partial sums."""
 
-    def __init__(self):
+    chunk = 50
+
+    def __init__(self, chunk=50):
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
         super().__init__()
         try:
-            self.launch = self.library.flashrt_npu_action_down
+            self.launch = (self.library.flashrt_npu_action_down_10 if chunk == 10
+                           else self.library.flashrt_npu_action_down)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self.launch.argtypes = [C.c_void_p] * 5
@@ -421,16 +458,16 @@ class ActionDown950(_Dispatch950, _NativeLibrary):
 
     def __call__(self, x, packed):
         import torch
-        if (x.shape != (50, 4096) or x.device.type != "npu"
+        if (x.shape != (self.chunk, 4096) or x.device.type != "npu"
                 or x.dtype != torch.bfloat16 or not x.is_contiguous()):
-            raise ValueError("expected contiguous BF16 NPU input [50,4096]")
+            raise ValueError(f"expected contiguous BF16 NPU input [{self.chunk},4096]")
         if (packed.shape != (4, 256, 256, 16) or packed.device != x.device
                 or packed.dtype != x.dtype or not packed.is_contiguous()):
             raise ValueError("expected packed BF16 action Down weights on the input device")
         # Temporary storage belongs to the capture pool and can be reused
         # by subsequent launches on this stream. No shared mutable scratch.
-        out = x.new_empty((50, 1024))
-        partial = x.new_empty((8, 50, 1024), dtype=torch.float32)
+        out = x.new_empty((self.chunk, 1024))
+        partial = x.new_empty((8, self.chunk, 1024), dtype=torch.float32)
         rc = self.launch(torch.npu.current_stream(x.device).npu_stream, x.data_ptr(),
                          packed.data_ptr(), partial.data_ptr(), out.data_ptr())
         if rc:

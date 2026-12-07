@@ -1,5 +1,7 @@
 # π0.5 动作专家四种矩阵乘的 950DT 基线
 
+[M=10 和 M=50 动作 MLP 特化与逐位验证](mlp.md)包含当前两种动作长度的单算子对比。下文保留早期 M=50 基线。
+
 2026-12-05，FlashRT `231c810d`，B=1，BF16，动作长度 50。每层 4 次矩阵乘，18 层重复 10 轮，共 720 次。两份完整模型 trace 中合计 **5.479 ms**，约占整图内核时间的 **25.1%**。另有 20 次动作输入输出投影，本表只分析层内四种。调用见 [decoder_step_fast_nocat](../../../flash_rt/npu/models/pi05/fast.py)。
 
 后续已实现[动作专家 Down 静态矩阵乘](down/README.md)和[Gate+Up 与 GeGLU 融合](gate_up/README.md)，随后将 [Gated AdaRMSNorm 与 Gate+Up 联合执行](ada_gu/README.md)，并完成了[动作专家 QKV、RoPE 和 KV 写入融合](qkv/README.md)。随着[动作专家 O 投影](out/README.md)接入，四种投影都使用自研内核。本文保留接入前的 CANN 基线。

@@ -8,12 +8,13 @@ using namespace action_fa::fa_cube;
 
 constexpr int N = 128, panel = N * D;
 
-// Fixed buckets keep the 50 action rows at a static GM address. Skip the
+// Fixed buckets keep the action rows at a static GM address. Skip the
 // language gap during ND -> NZ so Softmax and PV see the same 128-key
 // panels and reduction order as an exact-length replay.
 struct Layout {
     int prefix;
     int action;
+    int chunk = 50;
 };
 
 template<int Slots, int Base, bool Compact>
@@ -24,7 +25,7 @@ __aicore__ inline void stage(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_
     auto block = dst[slot * panel];
     if constexpr (Compact) {
         const int begin = t * N;
-        const int left = layout.prefix + 50 - begin;
+        const int left = layout.prefix + layout.chunk - begin;
         const int count = left < N ? left : N;
         const int before = layout.prefix - begin;
         const int prefix = before < 0 ? 0 : (before < N ? before : N);
@@ -45,14 +46,14 @@ __aicore__ inline void stage(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_
 
 }  // namespace staging
 
-// Exact graphs provide six readable panels. Fixed two-view buckets can
-// compact to five panels when the live prefix plus actions fits in 640 rows.
+// Exact graphs provide entire readable panels. Fixed buckets compact the
+// live prefix and action rows into the minimum number of panels.
 template<int M, int Slots, bool Compact = false>
 __aicore__ inline void cube(GM_ADDR q, GM_ADDR k, GM_ADDR v, int first, int live,
-                            staging::Layout layout = {}) {
+                            staging::Layout layout = {}, int paddedTiles = 6) {
     using namespace staging;
     static_assert((M == 16 || M == 32) && Slots >= 2 && Slots <= 4);
-    const int tiles = Compact ? (layout.prefix + 50 + N - 1) / N : 6;
+    const int tiles = Compact ? (layout.prefix + layout.chunk + N - 1) / N : paddedTiles;
     constexpr int K = Slots, V = Slots == 4 ? 3 : Slots;
     constexpr int pSize = 2 * M * N, qSize = M * D;
     static_assert((pSize + qSize + (K + V) * panel) * 2 <= 512 * 1024);

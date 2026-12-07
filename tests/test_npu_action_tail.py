@@ -1,4 +1,4 @@
-"""CPU checks for the fixed 50-action projection and Euler ABI."""
+"""CPU checks for the specialized action projection and Euler ABI."""
 from types import SimpleNamespace
 
 import pytest
@@ -16,17 +16,20 @@ def test_pack_places_k_panels_inside_each_output_block(shape, lanes):
     torch.testing.assert_close(packed.transpose(1, 2).reshape(shape), dense)
 
 
-def test_cpu_pointer_rejected_before_launch():
+@pytest.mark.parametrize("chunk", [10, 50])
+def test_cpu_pointer_rejected_before_launch(chunk):
     op = action_tail.ActionTail950.__new__(action_tail.ActionTail950)
+    op.chunk = chunk
     op.device = torch.device("cpu")
     with pytest.raises(ValueError, match="NPU"):
-        op.input(torch.empty(50, 32))
+        op.input(torch.empty(chunk, 32))
     with pytest.raises(ValueError, match="NPU"):
-        op.update(torch.empty(50, 1024, dtype=torch.bfloat16), torch.empty(50, 32), 0.1)
+        op.update(torch.empty(chunk, 1024, dtype=torch.bfloat16), torch.empty(chunk, 32), 0.1)
 
 
 @pytest.mark.parametrize("mean_std", [True, False])
-def test_final_update_writes_raw_and_robot_buffers(monkeypatch, mean_std):
+@pytest.mark.parametrize("chunk", [10, 50])
+def test_final_update_writes_raw_and_robot_buffers(monkeypatch, mean_std, chunk):
     def check(t, shape, dtype, device):
         assert t.shape == shape and t.dtype == dtype and t.device == device and t.is_contiguous()
 
@@ -34,12 +37,13 @@ def test_final_update_writes_raw_and_robot_buffers(monkeypatch, mean_std):
     monkeypatch.setattr(torch, "npu", SimpleNamespace(
         current_stream=lambda device: SimpleNamespace(npu_stream=41)), raising=False)
     op = action_tail.ActionTail950.__new__(action_tail.ActionTail950)
+    op.chunk = chunk
     op.device = torch.device("cpu")
     op.wo, op.bo = torch.empty(1), torch.empty(1)
     calls = []
     op._update = lambda *args: calls.append(args) or 0
-    hidden = torch.empty(50, 1024, dtype=torch.bfloat16)
-    state, output, robot = torch.empty(50, 32), torch.empty(50, 32), torch.empty(50, 7)
+    hidden = torch.empty(chunk, 1024, dtype=torch.bfloat16)
+    state, output, robot = torch.empty(chunk, 32), torch.empty(chunk, 32), torch.empty(chunk, 7)
     scale, offset = torch.arange(7).float(), torch.arange(7).float() - 2
     params = action_tail.robot_parameters(scale, offset, mean_std, robot)
     for tile, value in zip(params[:2], (scale, offset)):

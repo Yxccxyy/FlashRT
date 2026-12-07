@@ -5,6 +5,7 @@
 namespace action_ada {
 constexpr AscendC::SyncAllConfig writers = {PIPE_MTE3, PIPE_MTE3};
 
+template<int Rows = 50>
 __aicore__ inline void prefix(GM_ADDR residual, GM_ADDR branch, GM_ADDR gate, GM_ADDR gamma,
                               GM_ADDR shift, GM_ADDR norm, GM_ADDR updated) {
     using namespace AscendC;
@@ -20,7 +21,7 @@ __aicore__ inline void prefix(GM_ADDR residual, GM_ADDR branch, GM_ADDR gate, GM
     LocalTensor<float> x(TPosition::VECCALC, base, 3 * width);
     LocalTensor<bfloat16_t> b(TPosition::VECCALC, bfBase, 4 * width);
     LocalTensor<float> partial(TPosition::VECCALC, sumBase, lanes);
-    if (row < 50) {
+    if (row < Rows) {
         auto bias = x[width];
         auto out = x[2 * width];
         auto g = b[width];
@@ -58,12 +59,12 @@ __aicore__ inline void prefix(GM_ADDR residual, GM_ADDR branch, GM_ADDR gate, GM
         WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
         DataCopy(yGm, y, width);
     }
-    // Include the 14 idle AIVs. Every Cube reads all 50 rows, so its two
+    // Include idle AIVs. Every Cube reads all live rows, so its two
     // local notifications (mode 4 maps them to 2 and 18) must follow all writes.
     SyncAll<true, writers>();
     CrossCoreSetFlag<4, PIPE_MTE3>(2);
     // Only the next layer consumes the residual. Write it while Cube reads A.
-    if (row < 50) {
+    if (row < Rows) {
         GlobalTensor<float> outGm;
         outGm.SetGlobalBuffer((__gm__ float*)updated + row * width);
         DataCopy(outGm, x[2 * width], width);

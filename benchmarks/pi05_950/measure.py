@@ -27,6 +27,8 @@ parser.add_argument("--data", type=Path, required=True)
 parser.add_argument("--checkpoint", type=Path, required=True)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--profile", type=Path, help="Separate, untimed profiler output")
+parser.add_argument("--horizon", type=int, choices=(10, 50), default=os.environ.get("FLASHRT_BENCH_HORIZON", "10"),
+                    help="action rows per inference (use 50 for the historical baseline)")
 args = parser.parse_args()
 out = args.out
 out.mkdir(parents=True, exist_ok=True)
@@ -44,7 +46,7 @@ prompt = episode["tasks"][0]
 clock = time.perf_counter
 start = clock()
 model = flash_rt.load_model(str(args.checkpoint), config="pi05", hardware="npu",
-                            precision="bf16", use_fp8=False, action_horizon=50,
+                            precision="bf16", use_fp8=False, action_horizon=args.horizon,
                             num_steps=10, num_views=2)
 torch.npu.synchronize()
 load_ms = (clock() - start) * 1000
@@ -58,7 +60,7 @@ meta = dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=Tr
             card=os.environ.get("ASCEND_RT_VISIBLE_DEVICES"), device=torch.npu.get_device_name(0),
             torch=torch.__version__, torch_npu=torch_npu.__version__, cann=os.getenv("ASCEND_HOME_PATH"),
             checkpoint=str(args.checkpoint), data_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
-            episode=episode, load_ms=load_ms, seed=17, batch=1, steps=10, horizon=50, precision="bf16")
+            episode=episode, load_ms=load_ms, seed=17, batch=1, steps=10, horizon=args.horizon, precision="bf16")
 meta["gated_ada"] = getattr(pipe._ada_kernel, "__name__", type(pipe._ada_kernel).__name__)
 if hasattr(pipe._ada_kernel, "library"):
     library = Path(pipe._ada_kernel.library._name)
@@ -112,7 +114,7 @@ def run(phase, i):
     start = clock()
     action = model.predict(images, prompt=prompt, state=state)
     elapsed = (clock() - start) * 1000
-    assert action.shape == (50, 7) and np.isfinite(action).all()
+    assert action.shape == (args.horizon, 7) and np.isfinite(action).all()
     records.append(dict(phase=phase, frame=i, length=pipe.current_prompt_len,
                         predict_ms=elapsed, replay_ms=pipe._lat[-1], **current))
     actions.append(action.copy())
@@ -159,7 +161,7 @@ if args.profile:
     i = next(r["frame"] for r in records if r["length"] == length)
     images, state = frames[i]
     model.set_prompt(prompt, state=state)
-    noise = np.random.default_rng(19).standard_normal((50, 32), dtype=np.float32)
+    noise = np.random.default_rng(19).standard_normal((args.horizon, 32), dtype=np.float32)
     def infer():
         return pipe.infer({"images": images}, noise=noise)["raw_actions"]
     ref = infer()

@@ -29,7 +29,7 @@ def inventory(root):
             stage = "vision"
         if stage == "vision" and (name == "RmsNorm" or "encoder_rms_950" in name or "gemma_block_950" in name):
             stage = "gemma"
-        if stage == "gemma" and (shape.startswith("50,32;1024,32") or "action_input_950" in name):
+        if stage == "gemma" and (shape.startswith(("10,32;1024,32", "50,32;1024,32")) or "action_input_950" in name):
             stage = "action"
         if "FusedInferAttentionScore" in name:
             kind = "attention"

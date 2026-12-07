@@ -1,4 +1,4 @@
-"""CPU contracts for the 50-row action expert Gate/Up fusion."""
+"""CPU contracts for the 10- and 50-row action expert Gate/Up fusion."""
 import sys
 from types import SimpleNamespace
 
@@ -9,14 +9,15 @@ from flash_rt.npu.core.native_kernels import ActionAdaGU950, ActionGU950
 from flash_rt.npu.models.pi05 import fast
 
 
-def test_paired_action_weights_replace_dense_projections(monkeypatch):
+@pytest.mark.parametrize("rows", [10, 50])
+def test_paired_action_weights_replace_dense_projections(monkeypatch, rows):
     monkeypatch.setattr(fast, "DEC_L", 1)
     prefix = f"{fast._DP}.0"
     gate, up = torch.randn(2, 4096, 1024, dtype=torch.bfloat16)
     weights = {prefix + ".mlp.gate_proj.weight": gate, prefix + ".mlp.up_proj.weight": up}
     for part in "qkv":
         weights[f"{prefix}.self_attn.{part}_proj.weight"] = torch.ones(1, 1)
-    x = torch.empty(50, 1024)
+    x = torch.empty(rows, 1024)
     expected = object()
 
     def kernel(hidden, panels):
@@ -93,3 +94,22 @@ def test_decoder_preserves_residual_and_uses_the_correct_gate(monkeypatch, joint
     assert calls == ["attention", "joint" if joint else "mlp", "top"]
     # Updated residual is 1 + 3 * 2. Down receives twice that value.
     assert result == 7 + 14 * 5
+
+
+@pytest.mark.parametrize("cls", [ActionGU950, ActionAdaGU950])
+def test_action_gu_static_entry(monkeypatch, cls):
+    from flash_rt.npu.core import native_kernels
+    from unittest.mock import Mock
+
+    name = "flashrt_npu_action_ada_gu" if cls is ActionAdaGU950 else "flashrt_npu_action_gu"
+    lib = Mock()
+    monkeypatch.setattr(native_kernels._NativeLibrary, "__init__", lambda self: setattr(self, "library", lib))
+    assert cls(10).launch is getattr(lib, name + "_10")
+    assert cls().launch is getattr(lib, name)
+    with pytest.raises(ValueError, match="10 or 50"):
+        cls(11)
+    with pytest.raises(ValueError, match="10,1024"):
+        if cls is ActionAdaGU950:
+            cls(10)(torch.empty(50, 1024), None, None, None, None, None)
+        else:
+            cls(10)(torch.empty(50, 1024), None)

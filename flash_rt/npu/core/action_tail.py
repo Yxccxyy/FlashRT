@@ -1,4 +1,4 @@
-"""Capture-time adapters for the 50-action input projection and Euler step."""
+"""Capture-time adapters for the 10- and 50-action input projection and Euler step."""
 import ctypes as C
 
 import torch
@@ -23,16 +23,22 @@ def robot_parameters(scale, offset, mean_std, robot):
         _check(t, (7,), torch.float32, robot.device)
         return torch.nn.functional.pad(t, (0, 25)).repeat(16, 1)
 
-    _check(robot, (50, 7), torch.float32, robot.device)
+    if robot.shape[0] not in (10, 50):
+        raise ValueError("expected 10 or 50 robot actions")
+    _check(robot, (robot.shape[0], 7), torch.float32, robot.device)
     return tile(scale), tile(offset), robot, 1 if mean_std else 2
 
 
 class ActionTail950(_Dispatch950, _NativeLibrary):
-    def __init__(self, weights):
+    def __init__(self, weights, chunk=50):
         super().__init__()
+        if chunk not in (10, 50):
+            raise ValueError("expected 10 or 50 actions")
+        self.chunk = chunk
+        suffix = "_10" if chunk == 10 else ""
         try:
-            self._input = self.library.flashrt_npu_action_input
-            self._update = self.library.flashrt_npu_action_update
+            self._input = getattr(self.library, "flashrt_npu_action_input" + suffix)
+            self._update = getattr(self.library, "flashrt_npu_action_update" + suffix)
         except AttributeError as exc:
             raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
         self._input.argtypes = [C.c_void_p] * 5
@@ -48,19 +54,19 @@ class ActionTail950(_Dispatch950, _NativeLibrary):
         self.wi, self.wo = _pack(wi, 8), _pack(wo, 16)
 
     def input(self, state):
-        _check(state, (50, 32), torch.float32, self.device)
-        act = state.new_empty(50, 1024)
+        _check(state, (self.chunk, 32), torch.float32, self.device)
+        act = state.new_empty(self.chunk, 1024)
         args = state, self.wi, self.bi, act
         if self._input(torch.npu.current_stream(self.device).npu_stream, *(t.data_ptr() for t in args)):
             raise RuntimeError("action input launch rejected")
         return act
 
     def update(self, hidden, state, dt, output=None, robot=None):
-        _check(hidden, (50, 1024), torch.bfloat16, self.device)
-        _check(state, (50, 32), torch.float32, self.device)
+        _check(hidden, (self.chunk, 1024), torch.bfloat16, self.device)
+        _check(state, (self.chunk, 32), torch.float32, self.device)
         if output is None:
             output = torch.empty_like(state)
-        _check(output, (50, 32), torch.float32, self.device)
+        _check(output, (self.chunk, 32), torch.float32, self.device)
         args = hidden, self.wo, self.bo, state, output
         extra = (None, None, None)
         mode = 0
@@ -70,7 +76,7 @@ class ActionTail950(_Dispatch950, _NativeLibrary):
                 raise ValueError("invalid robot action normalization mode")
             _check(scale, (16, 32), torch.float32, self.device)
             _check(offset, (16, 32), torch.float32, self.device)
-            _check(actions, (50, 7), torch.float32, self.device)
+            _check(actions, (self.chunk, 7), torch.float32, self.device)
             extra = scale.data_ptr(), offset.data_ptr(), actions.data_ptr()
         if self._update(torch.npu.current_stream(self.device).npu_stream, *(t.data_ptr() for t in args),
                         *extra, dt, mode):
