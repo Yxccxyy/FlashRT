@@ -2,6 +2,12 @@
 
 **当前图回放采用 [13 核三缓冲](buffering/README.md)**。下文保留初版 13 核双缓冲与 CANN 的对照数据。另有 [Split-KV 实验](split/README.md)，未启用。
 
+在双相机 `state_prompt_mode="fixed"` 路径中，50 行动作 KV 在全局缓存中的起始地址由桶容量决定。每次回放由一个设备端 int32 标量给出有效前缀长度。Cube 搬入 L1 时跳过中间填充，紧接有效前缀放置动作行，使 Softmax 和 PV 的归约分组与精确长度路径一致。有效前缀加动作总共需要 5 或 6 个 128 行块。无需额外的缓存整理算子。
+
+运行 `python benchmarks/pi05_950/action_fa/check_fixed.py` 可检查全部 192 种文本长度。脚本只捕获 4 张图，在同一张图中随机切换长度，把填充和尾部写成 NaN，逐位比较精确长度结果。
+
+## 初版实现
+
 在已有的非 Attention 融合基础上，只替换动作专家的 180 次双向 Attention。沿用 `FLASHRT_NPU_FUSED_OPS=1`。生产路径只编译选中的分块。适用范围为 BF16、50 步动作、有效 KV 长度 641～768，其他长度沿用原路径。SigLIP 和 Gemma 的 Attention 保持不变。
 
 ## 实测

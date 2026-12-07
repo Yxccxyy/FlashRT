@@ -1,5 +1,7 @@
 # π0.5 在昇腾 950DT 上的推理测量
 
+[固定文本分桶与自研 Attention](fixed_prompt/README.md)记录了分离和 Mega 两种构建下的精度、捕图和回放耗时。
+
 [Gemma 单层并行与权重复用](gemma_block/reuse/README.md)包含最新的整图、逐核和分项实测。
 
 [Gemma GateUp 三缓冲与跨阶段预取](encoder_gu/pipeline/README.md)记录了三缓冲版本的整图、单层和硬件计数对照。

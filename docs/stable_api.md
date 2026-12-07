@@ -136,6 +136,10 @@ Returns a `VLAModel` wrapping the appropriate frontend for the detected
   use it when live robot state changes make token lengths drift. The default
   remains `"exact"`, so existing calls keep the exact-length path and the
   50-step Pi0.5 action graph is unchanged.
+- On Ascend NPU, `state_prompt_mode="fixed"` pre-captures four state-prompt
+  graphs (144, 160, 176 and 192 tokens) at BF16 load or INT8 calibration.
+  The graph capacity rounds up to fit the token count. State prompts longer
+  than 192 tokens raise `ValueError`. Text-only prompts use exact lengths.
 - `state_prompt_fixed_max_len` applies only to Pi0.5 Thor fixed mode. `None`
   keeps the default 200-token state-prompt cap; serving code can lower it when
   it knows the live state-prompt bound. The cap must cover the actual token

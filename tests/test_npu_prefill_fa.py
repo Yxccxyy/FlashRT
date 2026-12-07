@@ -70,3 +70,23 @@ def test_other_vision_layouts_keep_vendor_path(kernel, views, scale, contiguous,
     kernel(*args)
     attention.fused_infer_attention.assert_called_once_with(*args)
     kernel.vision.assert_not_called()
+
+
+def test_fixed_prefix_passes_device_address_and_preserves_dense_fallback(kernel):
+    q, k, v = tensor((672, 2048), 1), tensor((672, 256), 2), tensor((672, 256), 3)
+    length = tensor((), 6, dtype=torch.int32)
+    length.numel = lambda: 1
+    kernel.prefix_valid = None
+    assert kernel.bind_prefix(672, length) is None
+    mask = object()
+    kernel(q, k, v, 8, 1, atten_mask=mask)
+    attention.fused_infer_attention.assert_called_once_with(q, k, v, 8, 1, None, atten_mask=mask)
+    kernel.prefix_valid = Mock(return_value=0)
+    assert kernel.bind_prefix(512, length) is None
+    bound = kernel.bind_prefix(672, length)
+    bound(q, k, v, 8, 1)
+    kernel.prefix_valid.assert_called_once_with(5, 1, 2, 3, 4, 672, 6)
+    kernel.prefix.assert_not_called()
+    length.dtype = torch.float32
+    with pytest.raises(ValueError, match="int32"):
+        bound(q, k, v, 8, 1)

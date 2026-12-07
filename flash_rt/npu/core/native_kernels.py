@@ -105,6 +105,14 @@ class DecoderRope950(_Dispatch950, DecoderRope):
     """950DT implementation of the merged-QKV rotary and KV append contract."""
 
 
+def prefix_length_ptr(valid, device):
+    """Validate graph storage without synchronizing to read its changing value."""
+    import torch
+    if valid.device != device or valid.dtype != torch.int32 or valid.numel() != 1:
+        raise ValueError("expected one int32 prefix length on the attention device")
+    return valid.data_ptr()
+
+
 class GemmaBlock950:
     """Optional single-layer BF16 kernel, sharing the split path's packed weights."""
 
@@ -113,18 +121,24 @@ class GemmaBlock950:
         # The build macro controls export. Older and split-only libraries
         # keep working without a second runtime feature flag.
         launch = getattr(library, "flashrt_npu_gemma_block", None)
-        return None if launch is None else cls(launch)
+        if launch is None:
+            return None
+        return cls(launch, getattr(library, "flashrt_npu_gemma_block_valid", None))
 
-    def __init__(self, launch):
+    def __init__(self, launch, launch_valid=None):
         self.launch = launch
         self.launch.argtypes = [C.c_void_p] * 14 + [C.c_int]
+        self.launch_valid = launch_valid
+        if launch_valid is not None:
+            launch_valid.argtypes = self.launch.argtypes + [C.c_void_p]
+            launch_valid.restype = C.c_int
         self.launch.restype = C.c_int
 
     @staticmethod
     def supports_rows(rows):
         return 513 <= rows <= 768
 
-    def __call__(self, x, gamma_a, qkv, cos, sin, keys, values, o_weight, gamma_f, gu_weight, down_weight):
+    def __call__(self, x, gamma_a, qkv, cos, sin, keys, values, o_weight, gamma_f, gu_weight, down_weight, *, valid=None):
         import torch
         check_encoder_gu(x, gu_weight)
         rows = x.shape[0]
@@ -146,8 +160,13 @@ class GemmaBlock950:
         workspace = x.new_empty((rows, 2 * 2048 + 16384))
         args = (x, gamma_a, qkv, cos, sin, keys, values, o_weight, gamma_f,
                 gu_weight, down_weight, out, workspace)
-        rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
-                         *(t.data_ptr() for t in args), rows)
+        launch, extra = self.launch, ()
+        if valid is not None:
+            if self.launch_valid is None:
+                raise RuntimeError("Rebuild the 950 library for fixed-length Gemma blocks")
+            launch, extra = self.launch_valid, (prefix_length_ptr(valid, x.device),)
+        rc = launch(torch.npu.current_stream(x.device).npu_stream,
+                    *(t.data_ptr() for t in args), rows, *extra)
         if rc:
             raise RuntimeError(f"Gemma block launch rejected arguments ({rc})")
         return out
@@ -224,7 +243,7 @@ class ActionQKV950(_Dispatch950, _NativeLibrary):
 
 
 class ActionFA950(_Dispatch950, _NativeLibrary):
-    """Unmasked MQA for 50 actions, 8 query heads and one shared KV head."""
+    """MQA for 50 actions, 8 query heads and one shared KV head."""
 
     def __init__(self):
         super().__init__()
@@ -238,22 +257,27 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
         if self.launch_padded is not None:
             self.launch_padded.argtypes = self.launch.argtypes
             self.launch_padded.restype = C.c_int
+        self.launch_padded_valid = getattr(self.library, "flashrt_npu_action_fa_padded_valid", None)
+        if self.launch_padded_valid is not None:
+            self.launch_padded_valid.argtypes = self.launch.argtypes + [C.c_void_p]
+            self.launch_padded_valid.restype = C.c_int
 
     @staticmethod
     def supports(chunk, length):
         # Only specialize the validated six-panel KV range.
         return chunk == 50 and 641 <= length <= 768
 
-    def bind_padded(self, chunk, length):
-        """Bind a graph-owned KV cache whose unused rows remain zero."""
-        if self.launch_padded is None or not self.supports(chunk, length):
+    def bind_padded(self, chunk, length, valid=None):
+        """Bind graph-owned KV storage and optional live two-view prefix length."""
+        launch = self.launch_padded if valid is None else self.launch_padded_valid
+        if launch is None or not self.supports(chunk, length):
             return None
-        return _PaddedActionFA950(self, length)
+        return _PaddedActionFA950(self, length, valid)
 
     def __call__(self, q, k, v):
         return self._run(q, k, v, k.size(0), padded=False)
 
-    def _run(self, q, k, v, length, *, padded):
+    def _run(self, q, k, v, length, *, padded, valid=None):
         import torch
         rows = _PaddedActionFA950.capacity if padded else length
         if (q.shape != (50, 2048) or k.shape != (rows, 256) or v.shape != k.shape
@@ -264,8 +288,12 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
             raise ValueError(f"expected contiguous BF16 NPU Q [50,2048], K/V [{expected},256]")
         out = torch.empty_like(q)
         launch = self.launch_padded if padded else self.launch
+        extra = ()
+        if valid is not None:
+            launch = self.launch_padded_valid
+            extra = (prefix_length_ptr(valid, q.device),)
         rc = launch(torch.npu.current_stream(q.device).npu_stream,
-                    *(t.data_ptr() for t in (q, k, v, out)), length)
+                    *(t.data_ptr() for t in (q, k, v, out)), length, *extra)
         if rc:
             raise RuntimeError(f"action attention launch rejected arguments ({rc})")
         return out
@@ -275,10 +303,11 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
 class _PaddedActionFA950:
     kernel: ActionFA950
     length: int
+    valid: object = None
     capacity = 768
 
     def __call__(self, q, k, v):
-        return self.kernel._run(q, k, v, self.length, padded=True)
+        return self.kernel._run(q, k, v, self.length, padded=True, valid=self.valid)
 
 
 class ActionGU950(_Dispatch950, _NativeLibrary):

@@ -27,9 +27,4 @@ __aicore__ inline void qkv(GM_ADDR x, GM_ADDR weight, GM_ADDR cosine, GM_ADDR si
     }
 }
 
-template<int Panels>
-__aicore__ inline void fa(GM_ADDR q, GM_ADDR k, GM_ADDR v, GM_ADDR out, int rows) {
-    if ASCEND_IS_AIC { prefix_fa::cube_dn<Panels>(q, k, v, rows); }
-    if ASCEND_IS_AIV { prefix_fa::vector_dn<Panels>(out, rows); }
-}
 }  // namespace gemma_front

@@ -272,10 +272,28 @@ setup. The biased action output GEMM rounds to BF16; the update kernel
 promotes that velocity and performs multiplication and subtraction
 separately in FP32. It introduces no BF16 rounding of the scaled velocity.
 
-Only `state_prompt_mode="exact"` is implemented: warm representative state
-prompt buckets before serving to avoid capture on a new length. Fixed padded
-prompts and reduced vision depth raise explicitly. This preserves the AMD
-frontend's API boundary without silently changing the requested behavior.
+Pi0.5 defaults to `state_prompt_mode="exact"`. Warm representative state
+prompts before serving to cache their exact token lengths. With
+`state_prompt_mode="fixed"`, BF16 captures four graphs at model load and
+INT8 captures them after calibration with the frozen weights. Each state
+prompt selects the smallest capacity that fits its token count (144, 160,
+176 or 192). Longer state prompts raise `ValueError`. Text-only prompts
+use their exact length in both modes.
+
+To enable fixed buckets without changing application code, set
+`FLASHRT_PI05_STATE_PROMPT_MODE=fixed`. Rebuild the 950 library and restart
+the process after upgrading. With two cameras, BF16, 50 actions and
+`FLASHRT_NPU_FUSED_OPS=1`, both split and Mega builds keep native attention.
+The graph reads a persistent int32 tensor containing the live prefix length.
+Gemma reads only live keys and values. Action attention joins the live prefix
+and the 50 action rows during the transfer into L1, skipping the padding gap.
+Action RoPE starts at the live prefix length. Paths without a compatible
+native entry point use dense masks for the affected attention stage.
+
+The [950DT bucket comparison](../benchmarks/pi05_950/fixed_prompt/README.md)
+reports the first pass after loading and warmed replay separately. Pre-capture avoids online capture
+stalls at unseen lengths. It costs memory and setup time, and padded replay
+was about 1% slower on the measured episode once both modes were warm.
 
 Steady-state execution uses AscendCL host copies and native graph replay.
 `NativeReplay.enqueue()` submits without a CPU wait; `wait()` completes

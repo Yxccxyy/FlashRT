@@ -128,14 +128,14 @@ class AttentionQuantProjection:
             weight.activation_scales).clone(), buckets={})
         return cls(bound, scale.reciprocal())
 
-    def __call__(self, q, k, v):
+    def __call__(self, q, k, v, *, atten_mask=None):
         import torch_npu
         out = torch_npu.npu_prompt_flash_attention(
             q.unsqueeze(0), k.unsqueeze(0), v.unsqueeze(0),
             num_heads=ENC_NH, num_key_value_heads=ENC_NKV,
             input_layout="BSH", scale_value=ENC_HD ** -0.5,
             pre_tokens=2147483647, next_tokens=2147483647,
-            quant_scale2=self.inverse_scale).reshape(q.shape)
+            quant_scale2=self.inverse_scale, atten_mask=atten_mask).reshape(q.shape)
         acts, _, _ = self.weight.scales_for_rows(q.shape[0], q.shape[1], q.device)
         return self.weight.project_quantized(out, acts, q.shape, q.dtype)
 

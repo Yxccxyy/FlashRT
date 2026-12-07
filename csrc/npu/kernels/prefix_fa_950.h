@@ -107,10 +107,10 @@ __aicore__ inline void product_dn(LocalTensor<bfloat16_t> p, LocalTensor<bfloat1
 }
 
 template<int Panels>
-__aicore__ inline void cube_dn(GM_ADDR q, GM_ADDR k, GM_ADDR v, int length) {
+__aicore__ inline void cube_dn(GM_ADDR q, GM_ADDR k, GM_ADDR v, int capacity, int length) {
     const int row = GetBlockIdx() * M;
-    const int live = length * 8 - row;
-    const int groups = row + cores * M < length * 8 ? 2 : 1;
+    const int live = capacity * 8 - row;
+    const int groups = row + cores * M < capacity * 8 ? 2 : 1;
     const int tiles = groups * Panels;
     GlobalTensor<bfloat16_t> query, keys, values;
     query.SetGlobalBuffer((__gm__ bfloat16_t*)q + row * D);
@@ -156,7 +156,7 @@ __aicore__ inline void cube_dn(GM_ADDR q, GM_ADDR k, GM_ADDR v, int length) {
 constexpr SyncAllConfig writers = {PIPE_MTE3, PIPE_MTE3};
 
 template<int Panels, bool Overlap = false>
-__aicore__ inline void vector_dn(GM_ADDR out, int length) {
+__aicore__ inline void vector_dn(GM_ADDR out, int capacity, int length) {
     constexpr int R = M / 2, scores = 2 * scoreStride, values = M * D, stateSize = 192;
     LocalTensor<float> qk(TPosition::VECCALC, 0, scores);
     LocalTensor<float> pv(TPosition::VECCALC, scores * 4, values);
@@ -169,7 +169,7 @@ __aicore__ inline void vector_dn(GM_ADDR out, int length) {
     LocalTensor<bfloat16_t> result(TPosition::VECCALC, resultOffset, R * D);
     const int row = GetBlockIdx() / 2 * M;
     LocalTensor<bfloat16_t> l1(TPosition::A1, 0, 2 * M * N);
-    const int groups = row + cores * M < length * 8 ? 2 : 1;
+    const int groups = row + cores * M < capacity * 8 ? 2 : 1;
     const int tiles = groups * Panels;
     const int half = GetSubBlockIdx() * R * N;
     // Use global tile parity even for five panels per query block.
@@ -212,7 +212,7 @@ __aicore__ inline void vector_dn(GM_ADDR out, int length) {
             if (t + 1 < tiles) CrossCoreSetFlag<4, PIPE_V>(6 + slot);
             if (t % Panels == 0) {
                 int first = row + (t / Panels - 1) * cores * M + GetSubBlockIdx() * R;
-                int count = length * 8 - first;
+                int count = capacity * 8 - first;
                 if (count > 0) {
                     GlobalTensor<bfloat16_t> dst;
                     dst.SetGlobalBuffer((__gm__ bfloat16_t*)out + first * D);
@@ -235,4 +235,33 @@ __aicore__ inline void vector_dn(GM_ADDR out, int length) {
     }
 }
 
+// The query layout, output strides and FA/O synchronization follow the
+// captured capacity. Only the K/V loop and its final softmax mask follow
+// the live prefix. This skips whole padded panels and retains exactly the
+// reduction order of the unpadded graph, even across the 640-row boundary.
+template<int Panels, bool Overlap>
+__aicore__ inline void run(GM_ADDR q, GM_ADDR k, GM_ADDR v, GM_ADDR out,
+                           int capacity, int length) {
+    if ASCEND_IS_AIC { cube_dn<Panels>(q, k, v, capacity, length); }
+    if ASCEND_IS_AIV { vector_dn<Panels, Overlap>(out, capacity, length); }
+}
+
+// Panels == 0 selects the replay-time length supplied by the fixed bucket.
+// Exact graphs specialize the panel count and never read a length tensor.
+template<int Panels, bool Overlap = false>
+__aicore__ inline void attention(GM_ADDR q, GM_ADDR k, GM_ADDR v, GM_ADDR out,
+                                 int capacity, GM_ADDR valid) {
+    if constexpr (Panels != 0) {
+        run<Panels, Overlap>(q, k, v, out, capacity, capacity);
+    } else {
+        GlobalTensor<int32_t> live;
+        live.SetGlobalBuffer((__gm__ int32_t*)valid, 1);
+        const int rows = live.GetValue(0);
+        // The frontend supplies 512 image tokens and at least one text
+        // token. Bound the DMA length even for a malformed external caller.
+        const int length = rows < 513 ? 513 : (rows > capacity ? capacity : rows);
+        if (length > 640) run<6, Overlap>(q, k, v, out, capacity, length);
+        else run<5, Overlap>(q, k, v, out, capacity, length);
+    }
+}
 }  // namespace prefix_fa

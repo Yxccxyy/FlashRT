@@ -18,50 +18,22 @@
          const int row = id / columns * M, col = id % columns * N;
          const int valid = rows - row < M ? rows - row : M;
          auto a = x[row * depth];
---- a/prefix_fa_950.h
-+++ b/prefix_fa_950.h
-@@ -153,9 +153,7 @@
-     WaitFlag<HardEvent::M_MTE1>(1);
- }
- 
--constexpr SyncAllConfig writers = {PIPE_MTE3, PIPE_MTE3};
--
--template<int Panels, bool Overlap = false>
-+template<int Panels>
- __aicore__ inline void vector_dn(GM_ADDR out, int length) {
-     constexpr int R = M / 2, scores = 2 * scoreStride, values = M * D, stateSize = 192;
-     LocalTensor<float> qk(TPosition::VECCALC, 0, scores);
-@@ -220,15 +218,6 @@
-                     WaitFlag<HardEvent::V_MTE3>(2);
-                     DataCopy(dst, result, (count < R ? count : R) * D);
-                 }
--                if constexpr (Overlap) {
--                    // All first blocks cover 384 complete tokens. At most 24
--                    // second blocks are needed, so release the last eight
--                    // groups to start O on this already published prefix.
--                    if (t == Panels) {
--                        SyncAll<true, writers>();
--                        if (GetBlockIdx() / 2 >= 24) CrossCoreSetFlag<4, PIPE_MTE3>(8);
--                    }
--                }
-                 if (t < tiles) SetFlag<HardEvent::MTE3_V>(2);
-             }
-         }
 --- a/gemma_block_950.cpp
 +++ b/gemma_block_950.cpp
-@@ -6,42 +6,10 @@
+@@ -6,42 +6,6 @@
  namespace gemma_block {
  using namespace AscendC;
  
 -// For 641..672 tokens the first 24 groups have up to two FA
 -// blocks. Give the remaining groups more O work to offset their head start.
+-template<int Panels>
 -__aicore__ inline void overlap_fa_o(GM_ADDR query, GM_ADDR keys, GM_ADDR values,
 -    GM_ADDR attention, GM_ADDR o, GM_ADDR x, GM_ADDR gamma, GM_ADDR projected,
--    GM_ADDR norm, GM_ADDR residual, int rows) {
+-    GM_ADDR norm, GM_ADDR residual, int rows, GM_ADDR valid) {
 -    constexpr int early = 224, late = 160;
 -    constexpr int offset = early * 2048 * sizeof(bfloat16_t);
+-    prefix_fa::attention<Panels, true>(query, keys, values, attention, rows, valid);
 -    if ASCEND_IS_AIC {
--        prefix_fa::cube_dn<6>(query, keys, values, rows);
 -        PipeBarrier<PIPE_ALL>();
 -        CrossCoreWaitFlag<4, PIPE_MTE2>(8);
 -        CrossCoreWaitFlag<4, PIPE_MTE2>(24);
@@ -77,7 +49,6 @@
 -        CrossCoreSetFlag<4, PIPE_FIX>(16);
 -    }
 -    if ASCEND_IS_AIV {
--        prefix_fa::vector_dn<6, true>(attention, rows);
 -        // Complete the second wave and release the remaining 24 groups.
 -        SyncAll<true, prefix_fa::writers>();
 -        if (GetBlockIdx() / 2 < 24) CrossCoreSetFlag<4, PIPE_MTE3>(8);
@@ -89,25 +60,22 @@
 -// Full barriers protect reuse of scratch, buffers and events between stages.
 -// For 641..672 tokens FA publishes rows in two waves instead, so eight
 -// Cube groups can start O while the other groups finish attention.
-+// One launch per complete prefix layer. All 32 mixed groups participate in
-+// every barrier, even when only the Vector cores or 30 QKV groups have work.
-+// On 3510 SyncAll<false> drains local pipes and synchronizes both core types
-+// before another stage reuses local buffers, event IDs and GM scratch.
- template<int M>
+ template<int M, bool Fixed>
  __global__ __aicore__ void gemma_block_950(
      GM_ADDR x, GM_ADDR gamma_a, GM_ADDR qkv, GM_ADDR cosine, GM_ADDR sine,
-@@ -62,13 +30,9 @@
+@@ -62,14 +26,9 @@
      SyncAll<false>();
      gemma_front::qkv(norm, qkv, cosine, sine, query, keys, values, rows, 30);
      SyncAll<false>();
 -    if (M == 176 && rows <= 672) {
--        overlap_fa_o(query, keys, values, attention, o, x, gamma_f, projected, norm, residual, rows);
+-        overlap_fa_o<panels>(query, keys, values, attention, o, x, gamma_f, projected,
+-                             norm, residual, rows, valid);
 -    } else {
--        gemma_front::fa<panels>(query, keys, values, attention, rows);
+-        prefix_fa::attention<panels>(query, keys, values, attention, rows, valid);
 -        SyncAll<false>();
 -        encoder_out::run<M, 256>(attention, o, x, gamma_f, projected, norm, residual, rows);
 -    }
-+    gemma_front::fa<panels>(query, keys, values, attention, rows);
++    prefix_fa::attention<panels>(query, keys, values, attention, rows, valid);
 +    SyncAll<false>();
 +    encoder_out::run<M, 256>(attention, o, x, gamma_f, projected, norm, residual, rows);
      SyncAll<false>();

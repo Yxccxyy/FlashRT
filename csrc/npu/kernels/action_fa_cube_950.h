@@ -9,8 +9,7 @@ constexpr int D = 256;
 constexpr FixpipeConfig toUb = {CO2Layout::ROW_MAJOR, true};
 
 template<int Rows>
-__aicore__ inline void fetch(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_t> src,
-                            int valid, int event) {
+__aicore__ inline void zero_tail(LocalTensor<bfloat16_t> dst, int valid) {
     // Fill only the unused NZ rows. A zero probability alone would not
     // suppress NaNs left in the last V panel by an earlier kernel.
     if (valid < Rows) {
@@ -19,6 +18,10 @@ __aicore__ inline void fetch(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_
         InitConstValue(dst[valid * 16], pad);
         PipeBarrier<PIPE_MTE2>();
     }
+}
+
+template<int Rows>
+__aicore__ inline void copy_rows(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_t> src, int valid) {
     Nd2NzParams p{};
     p.ndNum = 1;
     p.nValue = valid;
@@ -27,6 +30,13 @@ __aicore__ inline void fetch(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_
     p.dstNzC0Stride = Rows;
     p.dstNzNStride = 1;
     DataCopy(dst, src, p);
+}
+
+template<int Rows>
+__aicore__ inline void fetch(LocalTensor<bfloat16_t> dst, GlobalTensor<bfloat16_t> src,
+                            int valid, int event) {
+    zero_tail<Rows>(dst, valid);
+    copy_rows<Rows>(dst, src, valid);
     SetFlag<HardEvent::MTE2_MTE1>(event);
 }
 

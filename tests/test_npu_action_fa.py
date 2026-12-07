@@ -66,6 +66,20 @@ def test_padded_launch_requires_full_storage_but_passes_live_length(monkeypatch)
     bound(q, k, v)
     op.launch_padded.assert_called_once_with(5, 1, 2, 3, 4, 716)
 
+    valid = SimpleNamespace(device=device, dtype=torch.int32, numel=lambda: 1, data_ptr=lambda: 6)
+    # An older library must fall back to masked attention, never the unmasked kernel.
+    op.launch_padded_valid = None
+    assert op.bind_padded(50, 722, valid=valid) is None
+    op.launch_padded_valid = Mock(return_value=0)
+    fixed = op.bind_padded(50, 722, valid=valid)
+    assert fixed.capacity == 768
+    fixed(q, k, v)
+    op.launch_padded_valid.assert_called_once_with(5, 1, 2, 3, 4, 722, 6)
+    assert op.launch_padded.call_count == 1
+    valid.dtype = torch.int64
+    with pytest.raises(ValueError, match="int32"):
+        fixed(q, k, v)
+
 
 @pytest.mark.parametrize("total,route", [(716, "native"), (769, "fallback"), (716, "explicit")])
 def test_decoder_routes_only_live_kv(monkeypatch, total, route):

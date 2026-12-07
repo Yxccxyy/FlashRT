@@ -10,7 +10,7 @@ Execution model (BF16 or real-data calibrated static encoder INT8):
 - the checkpoint's BF16 weights live on the NPU;
 - ``set_prompt`` tokenizes the prompt (openpi layout, SentencePiece
   fallback), computes its language embeddings into a static NPU buffer,
-  and builds a per-length ``_CapturedRunner`` that captures the whole
+  and selects a per-length ``_CapturedRunner`` that captures the whole
   fixed frame (vision + encoder + num_steps denoise) into one NPU graph;
 - ``infer`` only refills the static image/noise buffers, replays the
   graph and reads the actions back (unnormalised to robot space).
@@ -22,9 +22,8 @@ The fp32 CPU weights are kept as
 ``self.wref`` so an eager fp32 CPU pass
 is available for cosine gating (``reference_actions``).
 
-``state_prompt_mode="fixed"`` and the RL/batched surfaces are not ported
-yet; they raise NotImplementedError like the AMD frontend's RTX-only
-surfaces do.
+In fixed mode the four state-prompt graphs are captured during setup.
+Text-only prompts use exact-length graphs.
 """
 
 from __future__ import annotations
@@ -33,6 +32,7 @@ import json
 import logging
 import os
 import pathlib
+from contextlib import nullcontext
 from functools import cached_property
 from typing import Optional
 
@@ -44,13 +44,11 @@ from flash_rt.core.utils.actions import unnormalize_actions, LIBERO_ACTION_DIM
 from flash_rt.core.utils.norm_stats import load_norm_stats, pi05_candidates
 from flash_rt.npu.models.pi05 import pipeline as npu_pl
 from flash_rt.npu.models.pi05 import fast as npu_fast
+from flash_rt.npu.models.pi05.captured import _CapturedRunner
 
 logger = logging.getLogger(__name__)
 
-_NPU_ONLY = object()
-
-
-from flash_rt.npu.models.pi05.captured import _CapturedRunner
+_FIXED_PROMPT_BUCKETS = (144, 160, 176, 192)
 
 
 def _fused_ops_enabled() -> bool:
@@ -69,8 +67,11 @@ class Pi05TorchFrontendNpu:
                  vision_num_layers=None, cache_frames=1, use_fp8=False,
                  hardware=None, fp8_layout=None, state_prompt_mode="exact",
                  state_prompt_fixed_max_len=None, use_int8=False, **kwargs):
-        if state_prompt_mode != "exact" or state_prompt_fixed_max_len is not None:
-            raise NotImplementedError("NPU supports exact cached prompt buckets; fixed padded prompts are not implemented")
+        self._state_prompt_mode = os.environ.get("FLASHRT_PI05_STATE_PROMPT_MODE", state_prompt_mode)
+        if self._state_prompt_mode not in ("exact", "fixed"):
+            raise ValueError(f"state_prompt_mode must be 'exact' or 'fixed', got {self._state_prompt_mode!r}")
+        if state_prompt_fixed_max_len is not None:
+            raise ValueError(f"NPU uses fixed state prompt buckets {_FIXED_PROMPT_BUCKETS}")
         if vision_num_layers not in (None, npu_pl.VIS_L):
             raise NotImplementedError("NPU inference requires the complete vision tower")
         if int(chunk_size) <= 0 or int(num_steps) <= 0:
@@ -193,11 +194,15 @@ class Pi05TorchFrontendNpu:
 
         # prompt-length → captured runner cache
         self._runners = {}
+        self._fixed_runners = {}
+        self._active_runner = None
         self.current_prompt_len = 0
         self._lat = []
         self._current_prompt_text = None
         self._current_state = None
         self._native_io = True
+        if self._state_prompt_mode == "fixed" and not self.use_int8:
+            self._capture_fixed_buckets()
 
     # ── weight conversion ──────────────────────────────────────────────
     @staticmethod
@@ -220,14 +225,14 @@ class Pi05TorchFrontendNpu:
     def set_prompt(self, prompt_text: str, state: Optional[np.ndarray] = None):
         """Tokenise the (state-conditional) prompt and build the captured graph."""
         tokens = self._tokenize(prompt_text, state)
+        self._activate_prompt(tokens, state)
         self._current_tokens = tokens
-        self._set_lang(len(tokens), tokens)
         self.current_prompt_len = len(tokens)
         self._current_prompt_text = prompt_text
         self._current_state = None if state is None else np.asarray(state).copy()
 
-    # Keep processors local to the frontend. Only their vocabulary is reusable:
-    # even equal-length prompts can encode different robot states.
+    # Keep a frontend reference to each tokenizer. Equal-length prompts
+    # can encode different robot states and still require fresh token IDs.
     @cached_property
     def _sentencepiece(self):
         from flash_rt.utils.paligemma_tokenizer import load_paligemma_sentencepiece
@@ -266,36 +271,54 @@ class Pi05TorchFrontendNpu:
         from flash_rt.core.utils.pi05_prompt import format_pi05_prompt
         return sp.Encode(format_pi05_prompt(prompt_text, state), add_bos=True)
 
-    def _set_lang(self, lang_len: int, tokens: list):
-        ids = torch.tensor(tokens, dtype=torch.long, device="npu")
-        emb = F.embedding(ids, self.wb[npu_pl._LM]) * float(npu_pl.ENC_D ** 0.5)
-        runner = self._runners.get(lang_len)
-        if runner is None:
-            runner = _CapturedRunner(self.wb, self.num_views, lang_len,
-                                     self.chunk_size, self.num_steps,
-                                     self.conds, wfast=self.wfast,
-                                     styles=self.styles, wfe=self.wfe,
-                                     norm_stats=self.norm_stats if self._native_io else None,
-                                     prefix_projection=self._prefix_projection,
-                                     decoder_rope=self._decoder_rope, ada_kernel=self._ada_kernel,
-                                     encoder_rope=self._encoder_rope, euler_kernel=self._euler_kernel,
-                                     cache_only=True, defer_residual=True,
-                                     paged_attention=not self._is_950dt,
-                                     full_attention=self._full_attention,
-                                     mean_std_actions=self._mean_std_actions,
-                                     clip_quantile_actions=not self._is_950dt,
-                                     image_patches=self._image_patches,
-                                     decoder_int8=self.decoder_int8)
-            self._runners[lang_len] = runner
-        from contextlib import nullcontext
-        with runner.native.lock if runner.native is not None else nullcontext():
-            runner.lang.copy_(emb)
-            # Prompt updates are setup work. Finish the current-stream upload
-            # before a cached graph consumes it on its dedicated replay stream.
-            if runner._graph is not None:
-                torch.npu.current_stream().synchronize()
-        if runner._graph is None:
+    def _make_runner(self, capacity, *, fixed=False):
+        return _CapturedRunner(
+            self.wb, self.num_views, capacity, self.chunk_size, self.num_steps,
+            self.conds, wfast=self.wfast, styles=self.styles, wfe=self.wfe,
+            norm_stats=self.norm_stats if self._native_io else None,
+            prefix_projection=self._prefix_projection,
+            decoder_rope=self._decoder_rope, ada_kernel=self._ada_kernel,
+            encoder_rope=self._encoder_rope, euler_kernel=self._euler_kernel,
+            cache_only=True, defer_residual=True, paged_attention=not self._is_950dt,
+            full_attention=self._full_attention, mean_std_actions=self._mean_std_actions,
+            clip_quantile_actions=not self._is_950dt, image_patches=self._image_patches,
+            decoder_int8=self.decoder_int8, fixed_prompt=fixed)
+
+    def _capture_fixed_buckets(self):
+        for capacity in _FIXED_PROMPT_BUCKETS:
+            runner = self._make_runner(capacity, fixed=True)
             runner.capture()
+            self._fixed_runners[capacity] = runner
+
+    def _activate_prompt(self, tokens, state):
+        length = len(tokens)
+        fixed = self._state_prompt_mode == "fixed" and state is not None
+        if fixed:
+            capacity = next((n for n in _FIXED_PROMPT_BUCKETS if n >= length), None)
+            if capacity is None:
+                raise ValueError(f"state prompt has {length} tokens, exceeding NPU fixed "
+                                 f"capacity {_FIXED_PROMPT_BUCKETS[-1]}")
+            if self.use_int8 and not self._int8_calibrated:
+                # Calibration can take its prompt from set_prompt before weights are frozen.
+                self._active_runner = None
+                return
+            runner = self._fixed_runners[capacity]
+        else:
+            runner = self._runners.get(length)
+            if runner is None:
+                runner = self._make_runner(length)
+
+        ids = torch.tensor(tokens, dtype=torch.long, device=self.wb[npu_pl._LM].device)
+        emb = F.embedding(ids, self.wb[npu_pl._LM]) * float(npu_pl.ENC_D ** 0.5)
+        with runner.native.lock if runner.native is not None else nullcontext():
+            runner.set_language_embeddings(emb)
+            if runner._graph is not None:
+                # Finish the upload before replay on the graph's dedicated stream.
+                torch.npu.current_stream().synchronize()
+            else:
+                runner.capture()
+                self._runners[length] = runner
+        self._active_runner = runner
 
     # ── observation contract ───────────────────────────────────────────
     def _stack_observation(self, observation: dict) -> torch.Tensor:
@@ -382,20 +405,25 @@ class Pi05TorchFrontendNpu:
             make_runner, self.num_views * npu_pl.VIS_TOKENS_PER_VIEW,
             percentile, quantizer, GeluMulQuant(), RmsRowQuant(), attention_output_quant=True)
         report["sample_sha256"] = fingerprints
-        self.wfe = bound
         # The decoder is calibrated against the bound encoder, so its per-step
         # activation maxima are the ones the served frame will actually see.
         island, decoder_report = calibrate_decoder(
             self.wfast, observations,
             lambda sample, overlay: make_runner(sample, bound, overlay),
             npu_pl.DEC_L, self.num_steps, self.chunk_size, percentile)
+        self.wfe = bound
         self.decoder_int8 = island
         report["decoder"] = decoder_report
         self._calibration_report = report
-        self._int8_calibrated = True
+        self._active_runner = None
         self._runners.clear()
+        self._fixed_runners.clear()
+        self._int8_calibrated = False
+        if self._state_prompt_mode == "fixed":
+            self._capture_fixed_buckets()
+        self._int8_calibrated = True
         if self._current_prompt_text is not None:
-            self._set_lang(len(self._current_tokens), self._current_tokens)
+            self._activate_prompt(self._current_tokens, self._current_state)
         return report
 
     def calibrate_with_real_data(self, *args, **kwargs):
@@ -416,7 +444,7 @@ class Pi05TorchFrontendNpu:
                 "VLAModel.calibrate(observations) — or this frontend's "
                 "calibrate_with_real_data(observations) — with several real "
                 "observations before the first infer()")
-        runner = self._runners.get(self.current_prompt_len)
+        runner = self._active_runner
         if runner is None or runner._graph is None:
             raise RuntimeError("call set_prompt(...) before infer()")
         if runner.native is not None:

@@ -80,6 +80,9 @@ def main():
     if len(set(args.splits)) != len(args.splits):
         parser.error("supply distinct splits")
     args.out.mkdir(parents=True, exist_ok=False)
+    # These comparisons swap kernels after loading. Pre-captured buckets
+    # would replay the original kernels on both sides of the comparison.
+    os.environ["FLASHRT_PI05_STATE_PROMPT_MODE"] = "exact"
     os.environ["FLASHRT_NPU_FUSED_OPS"] = "1"
     os.environ["FLASH_RT_PALIGEMMA_TOKENIZER"] = str(args.checkpoint / "paligemma_tokenizer.model")
     os.environ.setdefault("ARROW_USER_SIMD_LEVEL", "NONE")

@@ -14,6 +14,9 @@ def test_optional_symbol_and_prefix_limits():
     library = SimpleNamespace(flashrt_npu_gemma_block=lambda *args: 0)
     op = GemmaBlock950.try_create(library)
     assert op.launch is library.flashrt_npu_gemma_block
+    assert op.launch_valid is None
+    library.flashrt_npu_gemma_block_valid = lambda *args: 0
+    assert GemmaBlock950.try_create(library).launch_valid is library.flashrt_npu_gemma_block_valid
     assert [op.supports_rows(n) for n in (512, 513, 666, 768, 769)] == [
         False, True, True, True, False]
 
@@ -21,6 +24,7 @@ def test_optional_symbol_and_prefix_limits():
 def test_full_blocks_chain_hidden_states_and_keep_final_kv_only(monkeypatch):
     monkeypatch.setitem(sys.modules, "torch_npu", SimpleNamespace())
     runner = _CapturedRunner.__new__(_CapturedRunner)
+    runner.valid_prefix = torch.tensor(2, dtype=torch.int32)
     runner.cos_t, runner.sin_t = object(), object()
     runner.kbufs = torch.full((18, 5, 1), -1.)
     runner.vbufs = torch.full_like(runner.kbufs, -1.)
@@ -35,7 +39,8 @@ def test_full_blocks_chain_hidden_states_and_keep_final_kv_only(monkeypatch):
             runner.wfe[p + ".mlp.native"] = SimpleNamespace(
                 panels=i + 400, down=SimpleNamespace(packed=i + 500))
 
-    def block(x, i, qkv, cos, sin, k, v, o, gamma_f, gu, down):
+    def block(x, i, qkv, cos, sin, k, v, o, gamma_f, gu, down, *, valid):
+        assert valid is runner.valid_prefix
         assert (cos, sin) == (runner.cos_t, runner.sin_t)
         assert (qkv, gamma_f, o, gu, down) == tuple(i + n * 100 for n in range(1, 6))
         assert torch.all(x == i)

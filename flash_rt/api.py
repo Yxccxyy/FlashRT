@@ -540,7 +540,7 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
             1 runs the full vision+encoder+decoder path on every frame; 2
             alternates full and decoder-only frames. ``None`` keeps the
             frontend default.
-        state_prompt_mode: Pi0.5 RTX/Thor only. How the variable-length
+        state_prompt_mode: On Pi0.5 RTX/Thor, how the variable-length
             state-in-prompt is mapped to CUDA graphs:
               ``"exact"`` (default) — graph shape tracks the exact prompt
                 length. RTX caches recurring lengths and can front-load them
@@ -560,6 +560,10 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
                 length drifts and you'd rather not enumerate/warm lengths;
                 prefer ``"exact"`` + warmup for absolute peak latency at known
                 lengths.
+            On NPU, ``"fixed"`` captures 144/160/176/192-token graphs at BF16
+            load or after INT8 calibration. State prompts round up to the
+            smallest fitting bucket and raise ValueError above 192 tokens.
+            Text-only prompts and ``"exact"`` mode use exact-length graphs.
             Env override: ``FLASHRT_PI05_STATE_PROMPT_MODE``.
         state_prompt_fixed_max_len: Pi0.5 Thor fixed mode only. Padded
             state-prompt token capacity used when ``state_prompt_mode="fixed"``.
@@ -1434,7 +1438,7 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
         if cache_frames is not None and "cache_frames" in sig.parameters:
             kwargs["cache_frames"] = cache_frames
         # Pi0.5 state-in-prompt graph strategy: "exact" (default, per-length
-        # capture) / "fixed" (opt-in, one graph). Forwarded only if accepted.
+        # capture) / "fixed" (predefined shapes). Forwarded only if accepted.
         if "state_prompt_mode" in sig.parameters:
             kwargs["state_prompt_mode"] = state_prompt_mode
         if (state_prompt_fixed_max_len is not None and

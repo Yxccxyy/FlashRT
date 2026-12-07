@@ -2,10 +2,11 @@
 import ctypes as C
 import os
 from dataclasses import dataclass
+from functools import partial
 
 import torch
 
-from flash_rt.npu.core.native_kernels import _Dispatch950, _NativeLibrary
+from flash_rt.npu.core.native_kernels import _Dispatch950, _NativeLibrary, prefix_length_ptr
 from .pipeline import DEC_HD, DEC_NH, DEC_NKV, ENC_HD, ENC_NH, ENC_NKV, VIS_HD, VIS_NH
 
 # The attention kernel's key tile. One L0B slot has to be exactly half the
@@ -19,7 +20,7 @@ def transposed_attention_enabled() -> bool:
     return os.environ.get("FLASHRT_NPU_TRANSPOSED_ATTENTION", "1") != "0"
 
 
-def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
+def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None, *, atten_mask=None):
     """Ascend950DT BF16 bidirectional attention over contiguous K/V."""
     import torch_npu
 
@@ -30,7 +31,7 @@ def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
         k.reshape(-1, k.shape[-2], k.shape[-1]),
         v.reshape(-1, v.shape[-2], v.shape[-1]),
         num_query_heads=nh, num_key_value_heads=nkv, softmax_scale=scale,
-        input_layout="BSH", sparse_mode=0)
+        input_layout="BSH", sparse_mode=0, atten_mask=atten_mask)
     return out.reshape(q.shape)
 
 
@@ -48,7 +49,21 @@ class PrefillFA950(_Dispatch950, _NativeLibrary):
         self.prefix.argtypes = [C.c_void_p] * 5 + [C.c_int]
         self.vision.restype = self.prefix.restype = C.c_int
 
-    def __call__(self, q, k, v, nh, nkv, scale=None):
+        self.prefix_valid = getattr(self.library, "flashrt_npu_prefix_fa_valid", None)
+        if self.prefix_valid is not None:
+            self.prefix_valid.argtypes = self.prefix.argtypes + [C.c_void_p]
+            self.prefix_valid.restype = C.c_int
+
+    def bind_prefix(self, rows, valid):
+        if self.prefix_valid is None or not 513 <= rows <= 768:
+            return None
+        return partial(self, valid=valid)
+
+    def __call__(self, q, k, v, nh, nkv, scale=None, *, atten_mask=None, valid=None):
+        if atten_mask is not None:
+            if valid is not None:
+                raise ValueError("cannot combine a dense attention mask and prefix length")
+            return fused_infer_attention(q, k, v, nh, nkv, scale, atten_mask=atten_mask)
         # SigLIP pads each 72-wide head to 80 for Cube alignment. The scale
         # still uses 72. Keep the two cameras in separate attention batches.
         if (nh == nkv == VIS_NH and q.shape == k.shape == v.shape == (2, 256, 1280)
@@ -60,11 +75,19 @@ class PrefillFA950(_Dispatch950, _NativeLibrary):
               and (scale is None or scale == ENC_HD ** -0.5)):
             launch, extra = self.prefix, (q.shape[0],)
         else:
+            if valid is not None:
+                raise ValueError("fixed prefix requires supported Gemma attention shapes")
             return fused_infer_attention(q, k, v, nh, nkv, scale)
         if q.device.type != "npu" or any(
                 t.device != q.device or t.dtype != torch.bfloat16 or not t.is_contiguous()
                 for t in (q, k, v)):
+            if valid is not None:
+                raise ValueError("fixed prefix requires contiguous BF16 NPU tensors")
             return fused_infer_attention(q, k, v, nh, nkv, scale)
+        if valid is not None:
+            if launch is not self.prefix or self.prefix_valid is None:
+                raise ValueError("fixed prefix requires the masked Gemma kernel")
+            launch, extra = self.prefix_valid, (q.shape[0], prefix_length_ptr(valid, q.device))
         out = torch.empty_like(q)
         rc = launch(torch.npu.current_stream(q.device).npu_stream,
                     *(t.data_ptr() for t in (q, k, v, out)), *extra)
