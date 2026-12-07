@@ -17,7 +17,7 @@ def transposed_attention_enabled() -> bool:
     return os.environ.get("FLASHRT_NPU_TRANSPOSED_ATTENTION", "1") != "0"
 
 
-def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
+def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None, *, atten_mask=None):
     """Ascend950DT BF16 bidirectional attention over contiguous K/V."""
     import torch_npu
 
@@ -28,7 +28,7 @@ def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
         k.reshape(-1, k.shape[-2], k.shape[-1]),
         v.reshape(-1, v.shape[-2], v.shape[-1]),
         num_query_heads=nh, num_key_value_heads=nkv, softmax_scale=scale,
-        input_layout="BSH", sparse_mode=0)
+        input_layout="BSH", sparse_mode=0, atten_mask=atten_mask)
     return out.reshape(q.shape)
 
 

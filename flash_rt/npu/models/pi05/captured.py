@@ -1,4 +1,5 @@
 """Pi0.5 NPU graph construction; tensor work runs only during setup/capture."""
+from functools import partial
 from typing import Optional
 import torch
 import torch.nn.functional as F
@@ -21,7 +22,8 @@ class _CapturedRunner:
                  euler_kernel=None, cache_only=False, defer_residual=False,
                  paged_attention=False, image_patches=None, decoder_int8=None,
                  full_attention=npu_fast.attention_flash, mean_std_actions=False,
-                 clip_quantile_actions=True, prefix_projection=None):
+                 clip_quantile_actions=True, prefix_projection=None,
+                 fixed_prompt=False):
         self.num_steps = num_steps
         self.prefix_projection = prefix_projection
         self.decoder_rope = decoder_rope
@@ -41,6 +43,7 @@ class _CapturedRunner:
         self.wfast = wfast            # merged-GEMM decoder overlay (or None)
         self.styles = styles          # precomputed AdaRMS styles (or None)
         self.attention_kernel = None
+        self.encoder_mask = None
         from .quantization import prepare_encoder_mlp
         self.wfe = prepare_encoder_mlp(wfe, num_views * npu_pl.VIS_TOKENS_PER_VIEW + lang_len)
         if prefix_projection is not None and (wfe is None or wfast is None or styles is None
@@ -48,7 +51,7 @@ class _CapturedRunner:
             raise ValueError("Direct prefix writes require BF16 serving weights and a dense KV cache")
         if wfast is not None and styles is not None:
             plen = (num_views * npu_pl.VIS_TOKENS_PER_VIEW + lang_len)
-            if paged_attention:
+            if paged_attention and not fixed_prompt:
                 from .attention import (PagedDecoderAttention, TransposedDecoderAttention,
                                         transposed_attention_enabled)
                 # The transposed cache rides on the INT8 decoder's rotary, which
@@ -66,6 +69,16 @@ class _CapturedRunner:
                 plen, chunk, capacity, cache=self.attention_kernel if transposed else None)
             self.cos_t, self.sin_t = npu_fast.make_rope_tables(
                 plen + chunk, npu_pl.DEC_HD, device="npu")
+            if fixed_prompt:
+                # Keep the suffix at a static KV address. Both attention masks
+                # hide the gap and the suffix takes its RoPE from the live prefix.
+                mask_args = dict(dtype=torch.bool, device=self.cos_t.device)
+                self.encoder_mask = torch.zeros((1, 1, plen, plen), **mask_args)
+                self.decoder_mask = torch.zeros((1, 1, chunk, plen + chunk), **mask_args)
+                self.attention_kernel = partial(full_attention, nh=npu_pl.DEC_NH,
+                                                nkv=npu_pl.DEC_NKV, atten_mask=self.decoder_mask)
+                vision_rows = plen - lang_len
+                self.prompt_rope = tuple(t[vision_rows:].clone() for t in (self.cos_t, self.sin_t))
         else:
             self.kbufs = self.vbufs = None
             self.cos_t = self.sin_t = None
@@ -127,6 +140,23 @@ class _CapturedRunner:
         rows = xn.shape[0]
         return query, keys[:rows], values[:rows]
 
+    def set_language_embeddings(self, embeds):
+        """Refresh the captured inputs while preserving their device addresses."""
+        if self.encoder_mask is None:
+            self.lang.copy_(embeds)
+            return
+        length = embeds.shape[0]
+        self.lang[:length].copy_(embeds)
+        self.lang[length:].zero_()
+        plen = self.prefix_len
+        vision_rows = plen - self.lang_len
+        valid = vision_rows + length
+        for mask in (self.encoder_mask, self.decoder_mask):
+            mask[..., vision_rows:valid].fill_(False)
+            mask[..., valid:plen].fill_(True)
+        for table, source in zip((self.cos_t, self.sin_t), self.prompt_rope):
+            table[plen:].copy_(source[length:length + self.chunk])
+
     def _run(self):
         patch_tokens = None
         if self.norm_stats is not None:
@@ -143,7 +173,8 @@ class _CapturedRunner:
                                               self.cos_t, self.sin_t, self.encoder_rope,
                                               cache_only=self.cache_only, defer_residual=self.defer_residual,
                                               full_attention=self.full_attention,
-                                              project_prefix=project)
+                                              project_prefix=project,
+                                              atten_mask=self.encoder_mask)
         else:
             cache = npu_pl.encoder_pass(pref, self.wb)
         x_t = self.noise

@@ -106,9 +106,113 @@ def test_openpi_encoding_failure_falls_back_for_one_input(monkeypatch):
     sp.Encode.assert_called_once()
 
 
-def test_fixed_prompt_mode_is_not_silently_ignored():
-    with pytest.raises(NotImplementedError, match="fixed padded prompts"):
-        Pi05TorchFrontendNpu("missing-checkpoint", state_prompt_mode="fixed")
+def test_fixed_prompt_buckets_are_captured_once_and_reused(monkeypatch):
+    from flash_rt.npu.models.pi05 import pipeline as npu_pl
+
+    pipe = Pi05TorchFrontendNpu.__new__(Pi05TorchFrontendNpu)
+    pipe._state_prompt_mode = "fixed"
+    pipe._fixed_runners = {}
+    pipe._runners = {}
+    pipe.use_int8 = False
+    pipe.wb = {npu_pl._LM: torch.tensor([[0.], [1.], [2.]])}
+    monkeypatch.setattr(torch, "npu", Mock(), raising=False)
+    pipe._tokenize = lambda prompt, state: [int(prompt)] * (144 if state is None else state[0])
+
+    def make_runner(capacity, *, fixed=False):
+        runner = Mock(native=None, _graph=None)
+        runner.capture.side_effect = lambda: setattr(runner, "_graph", object())
+        return runner
+
+    pipe._make_runner = Mock(side_effect=make_runner)
+    pipe._capture_fixed_buckets()
+    capacities = (144, 160, 176, 192)
+    assert pipe._make_runner.call_args_list == [call(n, fixed=True) for n in capacities]
+    for length, capacity in ((1, 144), (144, 144), (145, 160), (160, 160),
+                             (161, 176), (176, 176), (177, 192), (192, 192), (145, 160)):
+        pipe.set_prompt("1", [length])
+        assert pipe.current_prompt_len == length
+        assert pipe._active_runner is pipe._fixed_runners[capacity]
+    with pytest.raises(ValueError, match="193.*192"):
+        pipe.set_prompt("2", [193])
+    assert pipe.current_prompt_len == 145
+    pipe.set_prompt("1")
+    assert pipe._active_runner is pipe._runners[144]
+    pipe.set_prompt("2", [144])
+    assert pipe._active_runner is pipe._fixed_runners[144]
+    emb, = pipe._active_runner.set_language_embeddings.call_args.args
+    assert torch.all(emb == 2 * npu_pl.ENC_D ** 0.5)
+    assert pipe._make_runner.call_count == 5
+    for runner in pipe._fixed_runners.values():
+        runner.capture.assert_called_once_with()
+
+
+def test_fixed_int8_calibration_recaptures_buckets_and_restores_prompt(monkeypatch):
+    from flash_rt.npu.core import native_kernels
+    from flash_rt.npu.models.pi05 import pipeline as npu_pl, quantization
+
+    pipe = Pi05TorchFrontendNpu.__new__(Pi05TorchFrontendNpu)
+    pipe._state_prompt_mode = "fixed"
+    pipe.use_int8, pipe._int8_calibrated = True, False
+    pipe._fixed_runners, pipe._runners = {}, {}
+    pipe._encoder_bf16, pipe.wfast = {}, {}
+    pipe.num_views, pipe.num_steps, pipe.chunk_size = 2, 1, 10
+    pipe._tokenize = lambda prompt, state: [0] * 145
+    pipe.wb = {npu_pl._LM: torch.zeros(1, 1)}
+    pipe._make_runner = Mock(side_effect=lambda *a, **kw: Mock(native=None))
+    monkeypatch.setattr(torch, "npu", Mock(), raising=False)
+    for name in ("RowQuantizer", "GeluMulQuant", "RmsRowQuant"):
+        monkeypatch.setattr(native_kernels, name, Mock())
+    monkeypatch.setattr(quantization, "calibrate_encoder", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(quantization, "calibrate_decoder", lambda *a: (object(), {}))
+
+    pipe.set_prompt("pick", [0.5])
+    pipe._make_runner.assert_not_called()
+    previous = None
+    for _ in range(2):
+        pipe.calibrate([{}])
+        assert set(pipe._fixed_runners) == {144, 160, 176, 192}
+        assert pipe._active_runner is pipe._fixed_runners[160]
+        assert pipe._active_runner is not previous
+        previous = pipe._active_runner
+        for runner in pipe._fixed_runners.values():
+            runner.capture.assert_called_once_with()
+    assert pipe._make_runner.call_count == 8
+
+
+def test_fixed_prompt_updates_padding_and_decoder_positions_in_place():
+    from flash_rt.npu.models.pi05.captured import _CapturedRunner
+    from flash_rt.npu.models.pi05.pipeline import VIS_TOKENS_PER_VIEW
+
+    runner = _CapturedRunner.__new__(_CapturedRunner)
+    runner.num_views, runner.lang_len, runner.chunk = 2, 160, 10
+    plen = runner.prefix_len
+    vision = runner.num_views * VIS_TOKENS_PER_VIEW
+    runner.lang = torch.zeros(runner.lang_len, 1)
+    runner.encoder_mask = torch.zeros(1, 1, plen, plen, dtype=torch.bool)
+    runner.decoder_mask = torch.zeros(1, 1, runner.chunk, plen + runner.chunk, dtype=torch.bool)
+    positions = torch.arange(plen + runner.chunk)
+    runner.cos_t, runner.sin_t = positions.clone(), -positions
+    runner.prompt_rope = tuple(t[vision:].clone() for t in (runner.cos_t, runner.sin_t))
+    for length in (160, 145, 159, 160):
+        runner.set_language_embeddings(torch.full((length, 1), float(length)))
+        assert (runner.lang[:length] == length).all() and not runner.lang[length:].any()
+        valid = vision + length
+        for mask in (runner.encoder_mask, runner.decoder_mask):
+            assert not mask[..., :valid].any()
+            assert mask[..., valid:plen].all()
+            assert not mask[..., plen:].any()
+        assert torch.equal(runner.cos_t[:plen], positions[:plen])
+        assert torch.equal(runner.cos_t[plen:], positions[valid:valid + runner.chunk])
+        assert torch.equal(runner.sin_t[plen:], -positions[valid:valid + runner.chunk])
+
+
+def test_npu_rejects_unknown_mode_or_custom_capacity(monkeypatch):
+    monkeypatch.setenv("FLASHRT_PI05_STATE_PROMPT_MODE", "invalid")
+    with pytest.raises(ValueError, match="invalid"):
+        Pi05TorchFrontendNpu("missing-checkpoint")
+    monkeypatch.delenv("FLASHRT_PI05_STATE_PROMPT_MODE")
+    with pytest.raises(ValueError, match="fixed state prompt buckets"):
+        Pi05TorchFrontendNpu("missing-checkpoint", state_prompt_fixed_max_len=200)
 
 
 def test_950dt_bf16_loads_checkpoint_without_910b_kernels(monkeypatch, tmp_path):

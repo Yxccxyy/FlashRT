@@ -160,6 +160,11 @@ model = flash_rt.load_model(
 
 Thor updates same-length prompt embeddings in place after graph capture.
 
+On Ascend NPU, `state_prompt_mode="fixed"` pre-captures graphs for 144, 160,
+176 and 192 tokens at BF16 model load or after INT8 calibration. A state
+prompt uses the smallest bucket that fits. More than 192 tokens raises
+`ValueError`. Text-only prompts use exact-length graphs.
+
 **Q: I'm getting `FileNotFoundError: paligemma_tokenizer.model not found`.**
 A: Run the download script above (or `curl` directly into one of
 the search paths). The error message is itself the fix — it spells
@@ -227,7 +232,7 @@ model = flash_rt.load_model(
 | `vision_pool_factor` | `int\|None` | `None` | Pi0.5 torch RTX/Orin. Spatial pooling factor for vision tokens. The FP16 RTX path currently supports only `1`. |
 | `vision_num_layers` | `int\|None` | `None` | Pi0.5 torch RTX/Orin. Number of SigLIP vision layers to run. |
 | `cache_frames` | `int\|None` | `None` | Pi0.5 torch RTX/Orin. Temporal encoder K/V cache period; `1` means no temporal reuse. |
-| `state_prompt_mode` | `str` | `"exact"` | Pi0.5 RTX/Thor. State-in-prompt graph strategy: `"exact"` (exact prompt length; RTX can pre-warm recurring buckets) or `"fixed"` (one graph at a configured max length, no recapture). Env override `FLASHRT_PI05_STATE_PROMPT_MODE`. See [Pi0.5 State Prompts](#pi05-state-prompts). |
+| `state_prompt_mode` | `str` | `"exact"` | Pi0.5 RTX/Thor. State-in-prompt graph strategy: `"exact"` (exact prompt length; RTX can pre-warm recurring buckets) or `"fixed"` (one graph at a configured max length, no recapture). NPU fixed mode pre-captures 144/160/176/192-token buckets. Env override `FLASHRT_PI05_STATE_PROMPT_MODE`. See [Pi0.5 State Prompts](#pi05-state-prompts). |
 | `state_prompt_fixed_max_len` | `int\|None` | `None` | Pi0.5 Thor fixed mode. `None` keeps the default 200-token cap; set a lower cap when serving can bound the state-prompt length. The cap must be >= the actual token length. Env override `FLASHRT_PI05_STATE_PROMPT_FIXED_MAX_LEN`. |
 
 ### Pi0.5 state prompt bucket warmup

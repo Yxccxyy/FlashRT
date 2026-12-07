@@ -76,6 +76,32 @@ def npu_model():
 
 
 @requires_npu
+@requires_ckpt
+def test_prebuilt_state_graphs_match_exact_replay(monkeypatch):
+    import flash_rt
+
+    model = flash_rt.load_model(str(_ckpt), config="pi05", framework="torch",
+                                hardware="npu", num_views=2, state_prompt_mode="fixed")
+    fe = model.pipeline
+    graphs = {cap: runner._graph for cap, runner in fe._fixed_runners.items()}
+    assert set(graphs) == {144, 160, 176, 192} and all(graphs.values())
+
+    # Supply identical token IDs through the text-only (exact) and state
+    # routes so the comparison isolates padding, masking and RoPE on replay.
+    monkeypatch.setattr(fe, "_tokenize", lambda prompt, state: list(range(1, int(prompt) + 1)))
+    obs, noise = verify.canonical_images(), verify.pinned_noise()
+    fe.set_prompt("145")
+    reference = fe.infer(obs, noise=noise)["raw_actions"]
+    for length in (145, 159, 144, 161, 177, 145):
+        fe.set_prompt(str(length), state=np.zeros(32))
+        actions = fe.infer(obs, noise=noise)["raw_actions"]
+        assert np.isfinite(actions).all()
+        if length == 145:
+            assert verify.parity_metrics(actions, reference)["cosine"] >= 0.9999
+    assert all(fe._fixed_runners[n]._graph is graph for n, graph in graphs.items())
+
+
+@requires_npu
 def test_detect_arch_is_npu():
     from flash_rt.hardware import detect_arch
     assert detect_arch() == "npu"

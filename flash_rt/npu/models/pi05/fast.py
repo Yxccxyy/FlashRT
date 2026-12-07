@@ -488,7 +488,8 @@ def make_encoder_opt_weights(wb: dict) -> dict:
 
 
 def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kernel=None,
-                     cache_only=False, defer_residual=False, full_attention=None, project_prefix=None):
+                     cache_only=False, defer_residual=False, full_attention=None,
+                     project_prefix=None, atten_mask=None):
     """Encoder with fused norm ops and table-based rope: ``npu_rms_norm``
     for the pre-attention norm and ``npu_add_rms_norm`` for the
     post-attention residual+norm. Static INT8 groups share input quantization
@@ -497,6 +498,7 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
     import torch_npu
     if full_attention is None:
         full_attention = attention_flash
+    mask_args = {} if atten_mask is None else {"atten_mask": atten_mask}
     S = prefix_emb.shape[0]
     x = prefix_emb
     cache = []
@@ -532,10 +534,10 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
             break
         out_norm = wf.get(f"{p}.out.native")
         if f"{p}.attention.quantized" in wf:
-            o = wf[f"{p}.attention.quantized"](q_rot, k_rot, v)
+            o = wf[f"{p}.attention.quantized"](q_rot, k_rot, v, **mask_args)
             out_norm = None
         else:
-            o = full_attention(q_rot, k_rot, v, ENC_NH, ENC_NKV)
+            o = full_attention(q_rot, k_rot, v, ENC_NH, ENC_NKV, **mask_args)
             if out_norm is None:
                 o = linear(o, wf[f"{p}.self_attn.o_proj.weight"])
         if out_norm is not None:
@@ -781,7 +783,7 @@ def rope_fast(x: torch.Tensor, cos_t: torch.Tensor, sin_t: torch.Tensor,
     return torch_npu.npu_rotary_mul(xr, c.unsqueeze(0), s.unsqueeze(0)).reshape(x.shape).to(x.dtype)
 
 
-def attention_flash(q, k, v, nh: int, nkv: int, scale=None) -> torch.Tensor:
+def attention_flash(q, k, v, nh: int, nkv: int, scale=None, *, atten_mask=None) -> torch.Tensor:
     """Full (non-causal) attention via ``npu_prompt_flash_attention`` — one
     capturable aclnn node replacing the manual bmm/softmax chain. ``q`` is
     (Sq, nh*hd), ``k``/``v`` are (Skv, nkv*hd). Scale is 1/sqrt(hd)."""
@@ -795,7 +797,7 @@ def attention_flash(q, k, v, nh: int, nkv: int, scale=None) -> torch.Tensor:
         num_heads=nh, num_key_value_heads=nkv,
         scale_value=scale,
         pre_tokens=2147483647, next_tokens=2147483647,
-        input_layout="BSH", sparse_mode=0)
+        input_layout="BSH", sparse_mode=0, atten_mask=atten_mask)
     return out.reshape(q.shape)
 
 

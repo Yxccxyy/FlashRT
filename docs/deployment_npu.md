@@ -248,10 +248,17 @@ setup. The biased action output GEMM rounds to BF16; the update kernel
 promotes that velocity and performs multiplication and subtraction
 separately in FP32. It introduces no BF16 rounding of the scaled velocity.
 
-Only `state_prompt_mode="exact"` is implemented: warm representative state
-prompt buckets before serving to avoid capture on a new length. Fixed padded
-prompts and reduced vision depth raise explicitly. This preserves the AMD
-frontend's API boundary without silently changing the requested behavior.
+Pi0.5 defaults to `state_prompt_mode="exact"`. Warm representative state
+prompts before serving to cache their exact token lengths. With
+`state_prompt_mode="fixed"`, BF16 captures four graphs at model load and
+INT8 captures them after calibration with the frozen weights. Each state
+prompt selects the smallest capacity that fits its token count (144, 160,
+176 or 192). Longer state prompts raise `ValueError`. Text-only prompts
+use their exact length in both modes.
+
+Fixed buckets use contiguous K/V with an attention mask over the padded
+language rows in both the encoder and decoder. The decoder's action rows
+use RoPE positions starting at the live prefix length.
 
 Steady-state execution uses AscendCL host copies and native graph replay.
 `NativeReplay.enqueue()` submits without a CPU wait; `wait()` completes
