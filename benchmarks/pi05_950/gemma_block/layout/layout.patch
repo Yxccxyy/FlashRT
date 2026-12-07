@@ -1,0 +1,162 @@
+--- a/encoder_gu_950.h
++++ b/encoder_gu_950.h
+@@ -3,7 +3,7 @@
+ #include "encoder_gu_vec_950.h"
+ 
+ namespace encoder_gu {
+-template<int M, bool Reuse, bool Early, int Slots = 0, bool Primed = false>
++template<int M, bool Reuse, bool Early, int Slots = 0, bool Primed = false, int Layout = 0>
+ __aicore__ inline void run(GM_ADDR x, GM_ADDR weight, GM_ADDR output,
+                            int rows, int blocks) {
+     if ASCEND_IS_AIC {
+@@ -15,7 +15,7 @@
+         }
+     }
+     if ASCEND_IS_AIV {
+-        run_vec<M, Early>(output, rows, blocks);
++        run_vec<M, Early, Layout>(output, rows, blocks);
+     }
+ }
+ 
+--- a/encoder_gu_vec_950.h
++++ b/encoder_gu_vec_950.h
+@@ -1,6 +1,7 @@
+ // Ascend 950DT Vector consumer for the observation encoder's gated MLP.
+ #pragma once
+ #include "encoder_gu_layout_950.h"
++#include "encoder_gu_nz_950.h"
+ 
+ #include "kernel_operator.h"
+ 
+@@ -57,7 +58,7 @@
+ }
+ }  // namespace vec
+ 
+-template<int M, bool Early>
++template<int M, bool Early, int Layout = 0>
+ __aicore__ inline void run_vec(GM_ADDR output, int rows, int blocks) {
+     using namespace AscendC;
+     static_assert(M > 0 && M <= 128 && M % 16 == 0);
+@@ -93,9 +94,21 @@
+         SetFlag<HardEvent::V_MTE3>(pair);
+         WaitFlag<HardEvent::V_MTE3>(pair);
+         if (count > 0) {
+-            // Copy 256 BF16 channels per row, skipping the other 63 tiles.
+-            DataCopyParams copy{static_cast<uint16_t>(count), cols / 16, 0, (width - cols) / 16};
+-            DataCopy(out[row * width + id % tilesN * cols], gate, copy);
++            const int col = id % tilesN * cols;
++            if constexpr (Layout == 0) {
++                DataCopyParams copy{static_cast<uint16_t>(count), cols / 16, 0, (width - cols) / 16};
++                DataCopy(out[row * width + col], gate, copy);
++            } else if constexpr (Layout == 16 || Layout == -16) {
++                static_assert(M == 112);
++                store_nz<Layout == -16>(out, gate, row, count, col, rows, pair);
++            } else if constexpr (Layout == 256) {
++                DataCopy(out[col * rows + row * cols], gate, count * cols);
++            } else {
++                static_assert(Layout == 128);
++                DataCopyParams copy{static_cast<uint16_t>(count), Layout / 16, (cols - Layout) / 16, 0};
++                for (int offset = 0; offset < cols; offset += Layout)
++                    DataCopy(out[(col + offset) * rows + row * Layout], gate[offset], copy);
++            }
+         }
+         CrossCoreSetFlag<4, PIPE_MTE3>(4 + pair);
+     }
+--- a/encoder_down_950.h
++++ b/encoder_down_950.h
+@@ -3,11 +3,11 @@
+ #include "encoder_down_vec_950.h"
+ 
+ namespace encoder_down {
+-template<int M, int N, int Inner, int Panel = 256, int Slots = 2>
++template<int M, int N, int Inner, int Panel = 256, int Slots = 2, int Layout = 0>
+ __aicore__ inline void run(GM_ADDR x, GM_ADDR w, GM_ADDR residual,
+                            GM_ADDR out, int rows) {
+     if ASCEND_IS_AIC {
+-        encoder_projection::project<M, N, Inner, true, Panel, Slots, 16384>(x, w, out, rows);
++        encoder_projection::project<M, N, Inner, true, Panel, Slots, 16384, Layout>(x, w, out, rows);
+     }
+     if ASCEND_IS_AIV {
+         consume<M, N>(residual, out, rows);
+--- a/encoder_projection_950.h
++++ b/encoder_projection_950.h
+@@ -7,20 +7,41 @@
+ constexpr FixpipeConfig toUb = {CO2Layout::ROW_MAJOR, true};
+ constexpr FixpipeConfig toGm = {CO2Layout::ROW_MAJOR, false};
+ 
+-template<int M, int N, int panel, int Slots, int depth>
++template<int M, int N, int panel, int Slots, int depth, int Layout = 0>
+ __aicore__ inline void fetch(LocalTensor<bfloat16_t> a, LocalTensor<bfloat16_t> b,
+                               GlobalTensor<bfloat16_t> x, GlobalTensor<bfloat16_t> w,
+-                              int valid, int i) {
++                              int valid, int i, int rows = 0) {
+     const int s = i % Slots;
+     WaitFlag<HardEvent::MTE1_MTE2>(s);
+-    Nd2NzParams p{};
+-    p.ndNum = 1;
+-    p.nValue = valid;
+-    p.dValue = panel;
+-    p.srcDValue = depth;
+-    p.dstNzC0Stride = M;
+-    p.dstNzNStride = 1;
+-    DataCopy(a[s * M * panel], x[i * panel], p);
++    // In the private blocked layout, consecutive K groups span all rows.
++    // For NZ the Vector producer has already converted each 16-channel group.
++    if constexpr (Layout == -16) {
++        auto src = x[i * panel * valid];
++        if (valid == M) {
++            DataCopy(a[s * M * panel], src, M * panel);
++        } else {
++            DataCopyParams copy{panel / 16, static_cast<uint16_t>(valid), 0,
++                                static_cast<uint16_t>(M - valid)};
++            DataCopy(a[s * M * panel], src, copy);
++        }
++    } else if constexpr (Layout == 16) {
++        DataCopyParams copy{panel / 16, static_cast<uint16_t>(valid),
++                            static_cast<uint16_t>(rows - valid), static_cast<uint16_t>(M - valid)};
++        DataCopy(a[s * M * panel], x[i * panel * rows], copy);
++    } else {
++        constexpr int stride = Layout > 0 ? Layout : depth;
++        static_assert(stride % panel == 0);
++        const int k = i * panel;
++        const int offset = Layout ? k / stride * stride * rows + k % stride : k;
++        Nd2NzParams p{};
++        p.ndNum = 1;
++        p.nValue = valid;
++        p.dValue = panel;
++        p.srcDValue = stride;
++        p.dstNzC0Stride = M;
++        p.dstNzNStride = 1;
++        DataCopy(a[s * M * panel], x[offset], p);
++    }
+     DataCopy(b[s * N * panel], w[i * N * panel], N * panel);
+     SetFlag<HardEvent::MTE2_MTE1>(s);
+ }
+@@ -30,7 +51,7 @@
+     CrossCoreWaitFlag<4, PIPE_FIX>(20);
+ }
+ 
+-template<int M, int N, int Inner, bool WriteUb, int panel, int Slots, int depth>
++template<int M, int N, int Inner, bool WriteUb, int panel, int Slots, int depth, int Layout = 0>
+ __aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR output, int rows) {
+     static_assert(depth % panel == 0 && depth / panel >= Slots);
+     static_assert(M % 16 == 0 && width % N == 0 && panel % Inner == 0);
+@@ -58,15 +79,15 @@
+     for (int id = GetBlockIdx(); id < tiles; id += 32, ++step) {
+         const int row = id / columns * M, col = id % columns * N;
+         const int valid = rows - row < M ? rows - row : M;
+-        auto a = x[row * depth];
++        auto a = x[row * (Layout > 0 ? Layout : depth)];
+         auto b = w[col * depth];
+ #pragma unroll
+         for (int i = 0; i < Slots - 1; ++i)
+-            fetch<M, N, panel, Slots, depth>(a1, b1, a, b, valid, i);
++            fetch<M, N, panel, Slots, depth, Layout>(a1, b1, a, b, valid, i, rows);
+         WaitFlag<HardEvent::FIX_M>(0);
+         for (int i = 0; i < depth / panel; ++i) {
+             const int next = i + Slots - 1;
+-            if (next < depth / panel) fetch<M, N, panel, Slots, depth>(a1, b1, a, b, valid, next);
++            if (next < depth / panel) fetch<M, N, panel, Slots, depth, Layout>(a1, b1, a, b, valid, next, rows);
+             const int s = i % Slots;
+             WaitFlag<HardEvent::MTE2_MTE1>(s);
+ #pragma unroll

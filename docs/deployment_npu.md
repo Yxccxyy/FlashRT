@@ -23,6 +23,16 @@ export FLASHRT_NPU_FUSED_OPS=1
 Set `FLASHRT_NPU_FUSED_OPS` before loading the model. The default `0` keeps
 the standard 950DT BF16 path. Value `1` enables the full set together.
 
+To try the [single-layer Gemma kernel](../benchmarks/pi05_950/gemma_block/README.md),
+build with `FLASHRT_NPU_GEMMA_MEGA=1 bash scripts/npu/build_950.sh`, keep
+`FLASHRT_NPU_FUSED_OPS=1`, and restart the process. This combines six kernels
+per complete layer for prefix lengths 513 through 768. The final KV-only
+layer and other lengths retain separate kernels. Rebuild with the default
+`FLASHRT_NPU_GEMMA_MEGA=0` to use separate kernels throughout.
+
+Both builds use the [three-buffer Gemma Gate/Up pipeline](../benchmarks/pi05_950/encoder_gu/pipeline/README.md).
+The report also measures an experimental weight prefetch across stages.
+
 The [950DT trace and paired replay report](../benchmarks/pi05_950/prefill_fa/README.md)
 covers batch 1, two cameras, BF16, 50 actions and 10 denoising steps. All
 1,353 device kernels in the measured graph use the native 950 implementation.

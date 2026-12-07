@@ -1,0 +1,104 @@
+--- a/encoder_norm_math_950.h
++++ b/encoder_norm_math_950.h
+@@ -11,7 +11,7 @@
+     R::MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+ 
+ // The normalization sees the FP32 sum. Round only the separate residual output.
+-template<bool AddResidual>
++template<bool AddResidual, bool Prepared = false>
+ __aicore__ inline void square(__ubuf__ bfloat16_t* proj, __ubuf__ bfloat16_t* residual,
+                                   __ubuf__ bfloat16_t* updated, __ubuf__ float* x,
+                                   __ubuf__ float* partial, uint16_t rows) {
+@@ -27,8 +27,12 @@
+ #pragma unroll
+                 for (uint16_t h = 0; h < 2; ++h) {
+                     uint32_t offset = r * width + h * (width / 2) + i * lanes;
+-                    LoadAlign<bfloat16_t, LoadDist::DIST_UNPACK_B16>(packed, residual + offset);
+-                    Cast<float, bfloat16_t, widen>(a, packed, all);
++                    if constexpr (Prepared) {
++                        LoadAlign(a, x + offset);
++                    } else {
++                        LoadAlign<bfloat16_t, LoadDist::DIST_UNPACK_B16>(packed, residual + offset);
++                        Cast<float, bfloat16_t, widen>(a, packed, all);
++                    }
+                     if constexpr (AddResidual) {
+                         LoadAlign<bfloat16_t, LoadDist::DIST_UNPACK_B16>(packed, proj + offset);
+                         Cast<float, bfloat16_t, widen>(b, packed, all);
+--- a/encoder_out_vec_950.h
++++ b/encoder_out_vec_950.h
+@@ -9,6 +9,19 @@
+ using namespace encoder_norm;
+ constexpr SyncAllConfig readers = {PIPE_MTE2, PIPE_MTE2};
+ 
++__aicore__ inline void prepare(__ubuf__ bfloat16_t* src, __ubuf__ float* dst, uint16_t vectors) {
++    using namespace AscendC::Reg;
++    __VEC_SCOPE__ {
++        MaskReg all = CreateMask<float, MaskPattern::ALL>();
++        RegTensor<bfloat16_t> packed;
++        RegTensor<float> x;
++        for (uint16_t i = 0; i < vectors; ++i) {
++            LoadAlign<bfloat16_t, LoadDist::DIST_UNPACK_B16>(packed, src + i * encoder_norm::lanes);
++            Cast<float, bfloat16_t, encoder_norm::widen>(x, packed, all);
++            StoreAlign(dst + i * encoder_norm::lanes, x, all);
++        }
++    }
++}
+ }  // namespace vec
+ 
+ __aicore__ inline void consume(GM_ADDR projection, GM_ADDR residual, GM_ADDR gamma,
+@@ -27,32 +40,42 @@
+     g.SetGlobalBuffer((__gm__ bfloat16_t*)gamma);
+     y.SetGlobalBuffer((__gm__ bfloat16_t*)norm);
+     u.SetGlobalBuffer((__gm__ bfloat16_t*)updated);
+-    // Double-buffer the inputs and outputs. Reuse the FP32 scratch on Vector.
+-    constexpr int scaleOffset = 16 * elems;
+-    constexpr int xOffset = scaleOffset + 2 * width;
+-    constexpr int partialOffset = xOffset + 4 * elems;
+-    static_assert(partialOffset + batch * lanes * sizeof(float) <= 192 * 1024);
+-    LocalTensor<bfloat16_t> buf(TPosition::VECCALC, 0, 8 * elems);
++    // Each of 64 Vector cores owns at most 16 of the 1024 supported rows.
++    // Stage BF16 residuals in the idle projection/output buffers, then keep
++    // them in FP32 until Cube publishes O. The sum overwrites them in place.
++    constexpr int maxRows = 16;
++    constexpr int scaleOffset = 6 * elems * sizeof(bfloat16_t);
++    constexpr int xOffset = scaleOffset + width * sizeof(bfloat16_t);
++    constexpr int partialOffset = xOffset + maxRows * width * sizeof(float);
++    static_assert(6 * elems >= maxRows * width);
++    static_assert(partialOffset + batch * lanes * sizeof(float) <= 240 * 1024);
++    LocalTensor<bfloat16_t> buf(TPosition::VECCALC, 0, 6 * elems);
+     LocalTensor<bfloat16_t> scale(TPosition::VECCALC, scaleOffset, width);
+-    LocalTensor<float> x(TPosition::VECCALC, xOffset, elems);
++    LocalTensor<float> prepared(TPosition::VECCALC, xOffset, maxRows * width);
+     LocalTensor<float> partial(TPosition::VECCALC, partialOffset, batch * lanes);
+     DataCopy(scale, g, width);
++    DataCopy(buf, r[start * width], (end - start) * width);
++    SetFlag<HardEvent::MTE2_V>(0);
++    WaitFlag<HardEvent::MTE2_V>(0);
++    prepare((__ubuf__ bfloat16_t*)buf.GetPhyAddr(), (__ubuf__ float*)prepared.GetPhyAddr(),
++            (end - start) * width / lanes);
++    SetFlag<HardEvent::V_MTE2>(0);
++    WaitFlag<HardEvent::V_MTE2>(0);
+     CrossCoreWaitFlag<4, PIPE_MTE2>(0);
+     SyncAll<true, readers>();
+     for (int slot = 0; slot < 2; ++slot) SetFlag<HardEvent::MTE3_MTE2>(slot);
+     for (int row = start; row < end; row += batch) {
+         int slot = ((row - start) / batch) & 1;
+         uint16_t n = end - row < batch ? end - row : batch;
+-        auto a = buf[slot * 4 * elems];
+-        auto b = a[elems];
+-        auto out = a[2 * elems];
+-        auto skip = a[3 * elems];
++        auto x = prepared[(row - start) * width];
++        auto b = buf[slot * 3 * elems];
++        auto out = b[elems];
++        auto skip = b[2 * elems];
+         WaitFlag<HardEvent::MTE3_MTE2>(slot);
+-        DataCopy(a, r[row * width], n * width);
+         DataCopy(b, p[row * width], n * width);
+         SetFlag<HardEvent::MTE2_V>(slot);
+         WaitFlag<HardEvent::MTE2_V>(slot);
+-        square<true>((__ubuf__ bfloat16_t*)b.GetPhyAddr(), (__ubuf__ bfloat16_t*)a.GetPhyAddr(),
++        square<true, true>((__ubuf__ bfloat16_t*)b.GetPhyAddr(), nullptr,
+                    (__ubuf__ bfloat16_t*)skip.GetPhyAddr(), (__ubuf__ float*)x.GetPhyAddr(),
+                    (__ubuf__ float*)partial.GetPhyAddr(), n);
+         SetFlag<HardEvent::V_MTE3>(slot);

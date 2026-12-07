@@ -8,7 +8,7 @@ extern "C" int flashrt_npu_encoder_mlp(void* stream, uint8_t* x, uint8_t* weight
         return 1;
     }
     constexpr int blocks = 32;
-    encoder_gu::encoder_gu_950<112, true, true><<<blocks, nullptr, stream>>>(
+    encoder_gu::encoder_gu_950<112, true, true, 3><<<blocks, nullptr, stream>>>(
         x, weight, output, rows, blocks);
     return 0;
 }

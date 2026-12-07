@@ -488,7 +488,8 @@ def make_encoder_opt_weights(wb: dict) -> dict:
 
 
 def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kernel=None,
-                     cache_only=False, defer_residual=False, full_attention=None, project_prefix=None):
+                     cache_only=False, defer_residual=False, full_attention=None, project_prefix=None,
+                     full_block=None):
     """Encoder with fused norm ops and table-based rope: ``npu_rms_norm``
     for the pre-attention norm and ``npu_add_rms_norm`` for the
     post-attention residual+norm. Static INT8 groups share input quantization
@@ -504,6 +505,11 @@ def encoder_pass_opt(prefix_emb: torch.Tensor, wf: dict, cos_t, sin_t, rope_kern
     for i in range(ENC_L):
         p = f"{_EP}.{i}"
         x = x.to(torch.bfloat16)  # keep the bf16 contract (residual cast etc.)
+        # The last layer still uses only RMSNorm + QKV to populate its cache.
+        if full_block is not None and i < ENC_L - 1:
+            x, k_rot, v = full_block(i, x)
+            cache.append((k_rot, v))
+            continue
         if project_prefix is not None:
             gamma = wf[f"{p}.gamma_a"]
             norm = wf.get("encoder_norm")

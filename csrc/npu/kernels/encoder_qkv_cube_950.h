@@ -70,10 +70,98 @@ __aicore__ inline void publish(LocalTensor<float> acc, int slot) {
 }
 }  // namespace cube
 
-template<int M>
-__aicore__ inline void run_cube(GM_ADDR x, GM_ADDR weight, int rows) {
+// Two row tiles of the same head share each weight transfer into L1
+// and each load into L0B. Keep the two FP32 outputs in independent L0C
+// slots, preserving the original K=64 accumulation order.
+template<int M, int K, int S>
+__aicore__ inline void paired_cube(GM_ADDR x, GM_ADDR weight, int rows) {
     using namespace AscendC;
     using namespace cube;
+    using cube::width;
+    constexpr int stride = 2 * M * K;
+    static_assert((stride + n * K) * S * 2 <= 512 * 1024);
+    static_assert(M * l0K * 4 * 2 <= 64 * 1024);
+    const int id = GetBlockIdx();
+    const int row = id / heads * M;
+    const int last = row + 3 * M;
+    GlobalTensor<bfloat16_t> a, b;
+    a.SetGlobalBuffer((__gm__ bfloat16_t*)x);
+    b.SetGlobalBuffer((__gm__ bfloat16_t*)weight + id % heads * n * width);
+    LocalTensor<bfloat16_t> a1(TPosition::A1, 0, S * stride);
+    LocalTensor<bfloat16_t> b1(TPosition::B1, 2 * S * stride, S * n * K);
+    LocalTensor<bfloat16_t> a2(TPosition::A2, 0, 4 * M * l0K);
+    LocalTensor<bfloat16_t> b2(TPosition::B2, 0, 2 * n * l0K);
+    LocalTensor<float> c(TPosition::CO1, 0, 2 * M * n);
+    for (int s = 0; s < S; ++s) SetFlag<HardEvent::MTE1_MTE2>(s);
+    for (int t = 0; t < 2; ++t) SetFlag<HardEvent::M_MTE1>(t);
+    for (int next = 0; next < width / K + S - 1; ++next) {
+        if (next < width / K) {
+            int s = next % S;
+            WaitFlag<HardEvent::MTE1_MTE2>(s);
+            Nd2NzParams p{};
+            p.ndNum = 1;
+            p.nValue = M;
+            p.dValue = K;
+            p.srcDValue = width;
+            p.dstNzC0Stride = M;
+            p.dstNzNStride = 1;
+            DataCopy(a1[s * stride], a[row * width + next * K], p);
+            p.nValue = rows - last < M ? rows - last : M;
+            DataCopy(a1[s * stride + M * K], a[last * width + next * K], p);
+            DataCopy(b1[s * n * K], b[next * n * K], n * K);
+            SetFlag<HardEvent::MTE2_MTE1>(s);
+        }
+        int i = next - (S - 1);
+        if (i < 0) continue;
+        int s = i % S;
+        WaitFlag<HardEvent::MTE2_MTE1>(s);
+#pragma unroll
+        for (int j = 0; j < K; j += l0K) {
+            int t = ((i * K + j) / l0K) & 1;
+            auto bl = b2[t * n * l0K];
+            WaitFlag<HardEvent::M_MTE1>(t);
+            load<n>(bl, b1[s * n * K], j);
+#pragma unroll
+            for (int part = 0; part < 2; ++part) {
+                auto al = a2[(2 * t + part) * M * l0K];
+                load<M>(al, a1[s * stride + part * M * K], j);
+                SetFlag<HardEvent::MTE1_M>(2 * t + part);
+                WaitFlag<HardEvent::MTE1_M>(2 * t + part);
+                MmadParams p{};
+                p.m = M;
+                p.n = n;
+                p.k = l0K;
+                p.cmatrixInitVal = i == 0 && j == 0;
+                Mmad(c[part * M * n], al, bl, p);
+                if (i + 1 == width / K && j + l0K == K) {
+                    SetFlag<HardEvent::M_FIX>(part);
+                    WaitFlag<HardEvent::M_FIX>(part);
+                    publish<M>(c[part * M * n], part);
+                }
+            }
+            SetFlag<HardEvent::M_MTE1>(t);
+        }
+        SetFlag<HardEvent::MTE1_MTE2>(s);
+    }
+    for (int s = 0; s < S; ++s) WaitFlag<HardEvent::MTE1_MTE2>(s);
+    for (int t = 0; t < 2; ++t) {
+        wait_free(t);
+        WaitFlag<HardEvent::M_MTE1>(t);
+    }
+}
+
+template<int M>
+__aicore__ inline void run_cube(GM_ADDR x, GM_ADDR weight, int rows, int blocks) {
+    using namespace AscendC;
+    using namespace cube;
+    // With six row tiles and 30 groups, each core owns exactly two tiles
+    // of one head. The existing paired Vector schedule remains unchanged.
+    if constexpr (M == 112) {
+        if (blocks == 30 && rows > 5 * M && rows <= 6 * M) {
+            paired_cube<M, 64, 6>(x, weight, rows);
+            return;
+        }
+    }
     static_assert(M > 0 && M <= 128 && M % 16 == 0);
     GlobalTensor<bfloat16_t> a, b;
     a.SetGlobalBuffer((__gm__ bfloat16_t*)x);
@@ -94,7 +182,7 @@ __aicore__ inline void run_cube(GM_ADDR x, GM_ADDR weight, int rows) {
 
     const int tiles = ((rows + M - 1) / M) * heads;
     int step = 0;
-    for (int id = GetBlockIdx(); id < tiles; id += GetBlockNum(), ++step) {
+    for (int id = GetBlockIdx(); id < tiles; id += blocks, ++step) {
         const int row = id / heads * M;
         const int head = id % heads;
         const int valid = rows - row < M ? rows - row : M;
@@ -144,5 +232,10 @@ __aicore__ inline void run_cube(GM_ADDR x, GM_ADDR weight, int rows) {
         WaitFlag<HardEvent::M_MTE1>(s);
         WaitFlag<HardEvent::FIX_M>(s);
     }
+}
+
+template<int M>
+__aicore__ inline void run_cube(GM_ADDR x, GM_ADDR weight, int rows) {
+    run_cube<M>(x, weight, rows, AscendC::GetBlockNum());
 }
 }  // namespace encoder_qkv

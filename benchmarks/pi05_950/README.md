@@ -1,6 +1,12 @@
 # π0.5 在昇腾 950DT 上的推理测量
 
-**[当前双相机整图与 Attention 对照实测](prefill_fa/README.md)**。50 步动作、前缀长度 666 的实测图共 1353 次自研内核调用。此前的[动作专家 FA](action_fa/README.md)和[非 Attention 融合](cann_plan.md)保留各阶段的历史结果。
+[Gemma 单层并行与权重复用](gemma_block/reuse/README.md)包含最新的整图、逐核和分项实测。
+
+[Gemma GateUp 三缓冲与跨阶段预取](encoder_gu/pipeline/README.md)记录了三缓冲版本的整图、单层和硬件计数对照。
+
+[Gemma 单层 MegaKernel 对照](gemma_block/README.md)记录了编译宏、逐层耗时和精度验证。默认保留分离实现。
+
+**[默认双相机整图与 Attention 对照实测](prefill_fa/README.md)**。50 步动作、前缀长度 666 的实测图共 1353 次自研内核调用。此前的[动作专家 FA](action_fa/README.md)和[非 Attention 融合](cann_plan.md)保留各阶段的历史结果。
 
 ## 第一步基线
 

@@ -105,6 +105,54 @@ class DecoderRope950(_Dispatch950, DecoderRope):
     """950DT implementation of the merged-QKV rotary and KV append contract."""
 
 
+class GemmaBlock950:
+    """Optional single-layer BF16 kernel, sharing the split path's packed weights."""
+
+    @classmethod
+    def try_create(cls, library):
+        # The build macro controls export. Older and split-only libraries
+        # keep working without a second runtime feature flag.
+        launch = getattr(library, "flashrt_npu_gemma_block", None)
+        return None if launch is None else cls(launch)
+
+    def __init__(self, launch):
+        self.launch = launch
+        self.launch.argtypes = [C.c_void_p] * 14 + [C.c_int]
+        self.launch.restype = C.c_int
+
+    @staticmethod
+    def supports_rows(rows):
+        return 513 <= rows <= 768
+
+    def __call__(self, x, gamma_a, qkv, cos, sin, keys, values, o_weight, gamma_f, gu_weight, down_weight):
+        import torch
+        check_encoder_gu(x, gu_weight)
+        rows = x.shape[0]
+        if not self.supports_rows(rows):
+            raise ValueError("expected 513..768 Gemma prefix rows")
+        _check_decoder_cache(cos, sin, keys, values, 0, rows, x.device)
+        for name, tensor, shape in (
+            ("attention gamma", gamma_a, (2048,)),
+            ("QKV", qkv, (10, 128, 256, 16)),
+            ("O", o_weight, (8, 128, 256, 16)),
+            ("MLP gamma", gamma_f, (2048,)),
+            ("Down", down_weight, (8, 1024, 256, 16)),
+        ):
+            if (tensor.shape != shape or tensor.device != x.device
+                    or tensor.dtype != x.dtype or not tensor.is_contiguous()):
+                raise ValueError(f"invalid packed Gemma block {name}")
+        out = torch.empty_like(x)
+        # The graph allocator can recycle this scratch across sequential layers.
+        workspace = x.new_empty((rows, 2 * 2048 + 16384))
+        args = (x, gamma_a, qkv, cos, sin, keys, values, o_weight, gamma_f,
+                gu_weight, down_weight, out, workspace)
+        rc = self.launch(torch.npu.current_stream(x.device).npu_stream,
+                         *(t.data_ptr() for t in args), rows)
+        if rc:
+            raise RuntimeError(f"Gemma block launch rejected arguments ({rc})")
+        return out
+
+
 class EncoderCV950(_Dispatch950, _NativeLibrary):
     """Experimental mixed Cube/Vector BF16 projection and prefix cache write."""
 
@@ -113,6 +161,7 @@ class EncoderCV950(_Dispatch950, _NativeLibrary):
             raise ValueError("expected tile_m in (32,64,96,112,128) and 1..32 Cube blocks")
         super().__init__()
         self.tile_m, self.blocks = tile_m, blocks
+        self.gemma_block = GemmaBlock950.try_create(self.library)
         try:
             self.launch = self.library.flashrt_npu_encoder_cv
         except AttributeError as exc:

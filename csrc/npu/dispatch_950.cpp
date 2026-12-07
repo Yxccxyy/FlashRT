@@ -16,4 +16,7 @@
 #include "kernels/vision_950.cpp"
 #include "kernels/prefix_fa_950.cpp"
 #include "kernels/vision_fa_950.cpp"
+#if FLASHRT_NPU_GEMMA_MEGA
+#include "kernels/gemma_block_950.cpp"
+#endif
 #include "abi.h"

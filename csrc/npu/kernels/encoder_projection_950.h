@@ -31,7 +31,7 @@ __aicore__ inline void wait_readers() {
 }
 
 template<int M, int N, int Inner, bool WriteUb, int panel, int Slots, int depth>
-__aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR output, int rows) {
+__aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR output, int rows, int firstTile = GetBlockIdx()) {
     static_assert(depth % panel == 0 && depth / panel >= Slots);
     static_assert(M % 16 == 0 && width % N == 0 && panel % Inner == 0);
     static_assert(Slots >= 2 && Slots <= 4);
@@ -55,7 +55,7 @@ __aicore__ inline void project(GM_ADDR input, GM_ADDR packed, GM_ADDR output, in
     SetFlag<HardEvent::FIX_M>(0);
     const int tiles = ((rows + M - 1) / M) * columns;
     int step = 0;
-    for (int id = GetBlockIdx(); id < tiles; id += 32, ++step) {
+    for (int id = firstTile; id < tiles; id += 32, ++step) {
         const int row = id / columns * M, col = id % columns * N;
         const int valid = rows - row < M ? rows - row : M;
         auto a = x[row * depth];

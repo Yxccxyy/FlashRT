@@ -7,7 +7,7 @@ import sys
 
 
 CUSTOM = (
-    "image_pack_950", "image_embed_950", "vision_norm_950", "vision_qkv_950",
+    "gemma_block_950", "image_pack_950", "image_embed_950", "vision_norm_950", "vision_qkv_950",
     "vision_residual_950", "vision_fc1_950", "vision_project_950", "encoder_rms_950",
     "encoder_cv_950", "encoder_gu_950", "encoder_down_950", "encoder_out_950",
     "gated_ada_950", "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
@@ -27,7 +27,7 @@ def inventory(root):
         shape = r["Input Shapes"].strip('"')
         if stage == "image" and (name == "AddLayerNorm" or "vision_norm_950" in name):
             stage = "vision"
-        if stage == "vision" and (name == "RmsNorm" or "encoder_rms_950" in name):
+        if stage == "vision" and (name == "RmsNorm" or "encoder_rms_950" in name or "gemma_block_950" in name):
             stage = "gemma"
         if stage == "gemma" and (shape.startswith("50,32;1024,32") or "action_input_950" in name):
             stage = "action"

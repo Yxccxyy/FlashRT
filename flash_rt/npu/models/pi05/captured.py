@@ -133,6 +133,17 @@ class _CapturedRunner:
         rows = xn.shape[0]
         return query, keys[:rows], values[:rows]
 
+    def _gemma_block(self, i, x):
+        """Run one full layer with the same direct KV writes as _project_prefix."""
+        p = f"{npu_pl._EP}.{i}"
+        keys, values = self.kbufs[i], self.vbufs[i]
+        mlp = self.wfe[f"{p}.mlp.native"]
+        out = self.prefix_projection.gemma_block(
+            x, self.wfe[f"{p}.gamma_a"], self.wfe[f"{p}.qkv.weight"],
+            self.cos_t, self.sin_t, keys, values, self.wfe[f"{p}.out.native"].packed,
+            self.wfe[f"{p}.gamma_f"], mlp.panels, mlp.down.packed)
+        return out, keys[:x.shape[0]], values[:x.shape[0]]
+
     def _run(self):
         patch_tokens = None
         if self.norm_stats is not None:
@@ -145,11 +156,14 @@ class _CapturedRunner:
                                          self.full_attention, lang=self.lang)
         if self.wfe is not None:
             project = self._project_prefix if self.prefix_projection is not None else None
+            block = getattr(self.prefix_projection, "gemma_block", None)
+            use_block = self.cache_only and block is not None and block.supports_rows(pref.shape[0])
             cache = npu_fast.encoder_pass_opt(pref, self.wfe,
                                               self.cos_t, self.sin_t, self.encoder_rope,
                                               cache_only=self.cache_only, defer_residual=self.defer_residual,
                                               full_attention=self.full_attention,
-                                              project_prefix=project)
+                                              project_prefix=project,
+                                              full_block=self._gemma_block if use_block else None)
         else:
             cache = npu_pl.encoder_pass(pref, self.wb)
         x_t = self.noise
