@@ -1,0 +1,134 @@
+{
+  "card": "7",
+  "frames": 214,
+  "bitwise_equal": true,
+  "new_first": true,
+  "faster": 214,
+  "old_ms": {
+    "p05": 16.540091514587402,
+    "p50": 16.56814193725586,
+    "p95": 16.597810459136962,
+    "max": 16.609355926513672
+  },
+  "new_ms": {
+    "p05": 16.237254524230956,
+    "p50": 16.25663661956787,
+    "p95": 16.274956226348877,
+    "max": 16.283008575439453
+  },
+  "saved_ms": {
+    "p05": 0.2829082489013672,
+    "p50": 0.31073665618896484,
+    "p95": 0.35230398178100586,
+    "max": 0.3785133361816406
+  },
+  "profiles": {
+    "frame": 23,
+    "old": {
+      "kernels": 1353,
+      "kernel_sum_ms": 16.521079,
+      "norm_ms": 0.085056,
+      "action_attention_ms": 1.483011,
+      "prefill_attention_ms": 0.839617,
+      "cann_calls": 44,
+      "remaining": 0,
+      "stages": [
+        [
+          "image",
+          "custom",
+          2,
+          0.034728
+        ],
+        [
+          "vision",
+          "custom",
+          110,
+          1.925783
+        ],
+        [
+          "vision",
+          "attention",
+          27,
+          0.308961
+        ],
+        [
+          "gemma",
+          "custom",
+          87,
+          6.92338
+        ],
+        [
+          "gemma",
+          "attention",
+          17,
+          0.530656
+        ],
+        [
+          "action",
+          "custom",
+          930,
+          5.31456
+        ],
+        [
+          "action",
+          "custom_attention",
+          180,
+          1.483011
+        ]
+      ]
+    },
+    "new": {
+      "kernels": 1353,
+      "kernel_sum_ms": 16.223139,
+      "norm_ms": 0.079409,
+      "action_attention_ms": 1.48458,
+      "prefill_attention_ms": 0.484496,
+      "cann_calls": 0,
+      "remaining": 0,
+      "stages": [
+        [
+          "image",
+          "custom",
+          2,
+          0.034875
+        ],
+        [
+          "vision",
+          "custom",
+          110,
+          1.965655
+        ],
+        [
+          "vision",
+          "custom_attention",
+          27,
+          0.198249
+        ],
+        [
+          "gemma",
+          "custom",
+          87,
+          6.924869
+        ],
+        [
+          "gemma",
+          "custom_attention",
+          17,
+          0.286247
+        ],
+        [
+          "action",
+          "custom",
+          930,
+          5.328664
+        ],
+        [
+          "action",
+          "custom_attention",
+          180,
+          1.48458
+        ]
+      ]
+    }
+  }
+}

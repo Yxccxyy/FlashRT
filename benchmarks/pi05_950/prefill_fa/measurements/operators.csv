@@ -1,0 +1,26 @@
+stage,kernel,calls,mean_us,total_ms,share_pct,symbol
+image,image950::image_pack_950,1,4.387,0.004387,0.02704,_ZN8image95014image_pack_950EPhS0_S0_S0_
+image,image950::image_embed_950<128>,1,30.176,0.030176,0.18597,_ZN8image95015image_embed_950ILi128EEEvPhS1_S1_S1_S1_
+vision,vision::vision_norm_950,1,4.252,0.004252,0.0262,_ZN6vision15vision_norm_950EPhS0_S0_S0_
+vision,vision::vision_qkv_950,27,17.769667,0.479781,2.95685,_ZN6vision14vision_qkv_950EPhS0_S0_S0_
+vision,vision_fa::vision_fa_950,27,7.340889,0.198204,1.22151,_ZN9vision_fa13vision_fa_950EPhS0_S0_S0_
+vision,"vision::vision_residual_950<(vision::Op)1, 1280>",27,11.680926,0.315385,1.94369,_ZN6vision19vision_residual_950ILNS_2OpE1ELi1280EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_
+vision,vision::vision_fc1_950,27,19.238704,0.519445,3.20129,_ZN6vision14vision_fc1_950EPhS0_S0_S0_
+vision,"vision::vision_residual_950<(vision::Op)3, 4352>",27,23.735296,0.640853,3.94952,_ZN6vision19vision_residual_950ILNS_2OpE3ELi4352EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_
+vision,vision::vision_project_950,1,10.039,0.010039,0.06187,_ZN6vision18vision_project_950EPhS0_S0_S0_S0_i
+gemma,encoder_rms_950,18,4.378611,0.078815,0.48573,_Z15encoder_rms_950PhS_S_i
+gemma,encoder_qkv::encoder_cv_950<112>,18,27.548556,0.495874,3.05603,_ZN11encoder_qkv14encoder_cv_950ILi112EEEvPhS1_S1_S1_S1_S1_S1_ii
+gemma,prefix_fa::prefix_fa_950<6>,17,16.883,0.287011,1.76882,_ZN9prefix_fa13prefix_fa_950ILi6EEEvPhS1_S1_S1_i
+gemma,"encoder_out::encoder_out_950<176, 256, 128, 4>",17,21.044647,0.357759,2.20484,_ZN11encoder_out15encoder_out_950ILi176ELi256ELi128ELi4EEEvPhS1_S1_S1_S1_S1_S1_i
+gemma,"encoder_gu::encoder_gu_950<112, true, true>",17,237.741824,4.041611,24.90809,_ZN10encoder_gu14encoder_gu_950ILi112ELb1ELb1EEEvPhS1_S1_ii
+gemma,"encoder_down::encoder_down_950<176, 256, 64, 128, 4>",17,114.472588,1.946034,11.99323,_ZN12encoder_down16encoder_down_950ILi176ELi256ELi64ELi128ELi4EEEvPhS1_S1_S1_i
+action,action_tail::action_input_950,10,2.2451,0.022451,0.13836,_ZN11action_tail16action_input_950EPhS0_S0_S0_
+action,(anonymous namespace)::gated_ada_950<false>,10,2.4575,0.024575,0.15145,_ZN12_GLOBAL__N_113gated_ada_950ILb0EEEvPhS1_S1_S1_S1_S1_S1_i
+action,"action_qkv::action_qkv_950<64, 128>",180,5.171967,0.930954,5.73739,_ZN10action_qkv14action_qkv_950ILi64ELi128EEEvPhS1_S1_S1_S1_S1_S1_i
+action,action_fa::action_fa_950_padded,180,8.24055,1.483299,9.14144,_ZN9action_fa20action_fa_950_paddedEPhS0_S0_S0_i
+action,"action_out::action_out_950<32, 256, 128>",180,4.870178,0.876632,5.40261,_ZN10action_out14action_out_950ILi32ELi256ELi128EEEvPhS1_S1_
+action,"action_ada::action_ada_gu_950<6, 4>",180,9.829789,1.769362,10.90442,_ZN10action_ada17action_ada_gu_950ILi6ELi4EEEvPhS1_S1_S1_S1_S1_S1_S1_S1_
+action,"action_down::down_split<8, false>",180,6.9848,1.257264,7.74841,_ZN11action_down10down_splitILi8ELb0EEEvPhS1_S1_S1_ii
+action,(anonymous namespace)::gated_ada_950<true>,180,2.376622,0.427792,2.63644,_ZN12_GLOBAL__N_113gated_ada_950ILb1EEEvPhS1_S1_S1_S1_S1_S1_i
+action,"action_tail::action_update_950<false, false>",9,2.302,0.020718,0.12768,_ZN11action_tail17action_update_950ILb0ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f
+action,"action_tail::action_update_950<true, false>",1,3.425,0.003425,0.02111,_ZN11action_tail17action_update_950ILb1ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f

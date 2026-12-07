@@ -23,11 +23,18 @@ export FLASHRT_NPU_FUSED_OPS=1
 Set `FLASHRT_NPU_FUSED_OPS` before loading the model. The default `0` keeps
 the standard 950DT BF16 path. Value `1` enables the full set together.
 
-The [950DT trace and paired replay report](../benchmarks/pi05_950/cann_plan.md)
-covers batch 1, two cameras, BF16, 50 actions and 10 denoising steps. In the
-current graph only SigLIP and Gemma attention use stock CANN operators. Setup, tokenization
-and graph capture are outside that count.
+The [950DT trace and paired replay report](../benchmarks/pi05_950/prefill_fa/README.md)
+covers batch 1, two cameras, BF16, 50 actions and 10 denoising steps. All
+1,353 device kernels in the measured graph use the native 950 implementation.
+Setup, tokenization and graph capture are outside that count. CANN still
+provides the runtime and fallback operators. Rebuild the 950 library after
+upgrading to pick up the new attention entry points.
 
+- SigLIP attention processes the two cameras independently. Each of the
+  16 heads per camera uses 80 stored channels and the original scale based
+  on 72 channels. Gemma prefix attention handles 513 through 768 positions
+  with eight query heads sharing one KV head. Other layouts retain the
+  vendor attention path.
 - [Image input](../benchmarks/pi05_950/image/README.md) uses two kernels for
   RGB normalization, patch packing, projection and positional embeddings
   with two or three cameras.

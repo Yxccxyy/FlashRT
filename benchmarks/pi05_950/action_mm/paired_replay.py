@@ -79,7 +79,7 @@ def restore_action_qkv(weights, fast):
 
 def main(description, restore_dense=None, profile=None, *, prepare_new=None, standalone_gu=False,
          keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False,
-         compare_encoder_out=False, compare_latest=None, argv=None):
+         compare_encoder_out=False, compare_latest=None, keep_prefill=False, argv=None):
     parser = argparse.ArgumentParser(description=description)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
@@ -106,6 +106,9 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 num_steps=10, num_views=2)
     new = model.pipeline
     # Keep each historical comparison on its original attention and projection paths.
+    if not keep_prefill:
+        from flash_rt.npu.models.pi05.attention import fused_infer_attention
+        new._full_attention = fused_infer_attention
     new.wfast = dict(new.wfast)
     if compare_latest is None:
         new.wfast.pop("action_fa_kernel", None)

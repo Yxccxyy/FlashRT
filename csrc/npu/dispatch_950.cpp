@@ -14,4 +14,6 @@
 #include "kernels/action_tail_950.cpp"
 #include "kernels/image_950.cpp"
 #include "kernels/vision_950.cpp"
+#include "kernels/prefix_fa_950.cpp"
+#include "kernels/vision_fa_950.cpp"
 #include "abi.h"

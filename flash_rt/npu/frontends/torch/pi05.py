@@ -101,7 +101,7 @@ class Pi05TorchFrontendNpu:
         self._prefix_projection = None
         self._fused_ops = self._is_950dt and _fused_ops_enabled()
         if self._is_950dt:
-            from flash_rt.npu.models.pi05.attention import fused_infer_attention
+            from flash_rt.npu.models.pi05.attention import PrefillFA950, fused_infer_attention
             self._encoder_rope = self._euler_kernel = self._image_patches = None
             if self._fused_ops:
                 from flash_rt.npu.core.native_kernels import (
@@ -114,7 +114,7 @@ class Pi05TorchFrontendNpu:
             else:
                 self._decoder_rope = None
                 self._ada_kernel = npu_fast.gated_ada_torch
-            self._full_attention = fused_infer_attention
+            self._full_attention = PrefillFA950() if self._fused_ops else fused_infer_attention
         else:
             from flash_rt.npu.core.native_kernels import (
                 DecoderRope, EncoderRope, EulerUpdate, GatedAdaRms, ImagePatches,

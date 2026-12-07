@@ -1,0 +1,33 @@
+{
+  "kernel": "FusedInferAttentionScore_3b093497fc536d61a77a7a3293a524da_132384257_mix_aic",
+  "launches": 5,
+  "medians": {
+    "task_us": 31.612316,
+    "read_main_memory_KB": 67056.375,
+    "write_main_memory_KB": 39528.0,
+    "aic_cores": 32,
+    "aic_active": 32,
+    "aic_all_compute_pct": 39.290990625,
+    "aic_active_mean_total_us": 22.21081446875,
+    "aic_active_mean_compute_us": 9.16363625,
+    "aic_active_mean_compute_pct": 39.290990625,
+    "aic_active_mean_scalar_us": 10.16999996875,
+    "aic_active_mean_mte2_us": 11.16706440625,
+    "aic_active_mean_mte2_pct": 47.67525,
+    "aic_active_mean_mte3_us": 0.001212,
+    "aic_active_mean_mte1_us": 5.36178025,
+    "aic_active_mean_fixpipe_us": 9.80274628125,
+    "aic_active_max_total_us": 28.781212,
+    "aiv_cores": 64,
+    "aiv_active": 64,
+    "aiv_all_compute_pct": 26.675596875,
+    "aiv_active_mean_total_us": 23.799450640625,
+    "aiv_active_mean_compute_us": 6.684592890625,
+    "aiv_active_mean_compute_pct": 26.675596875,
+    "aiv_active_mean_scalar_us": 9.187339015625,
+    "aiv_active_mean_mte2_us": 6.778825734375,
+    "aiv_active_mean_mte2_pct": 26.5959515625,
+    "aiv_active_mean_mte3_us": 1.6766761562499999,
+    "aiv_active_max_total_us": 30.862425
+  }
+}

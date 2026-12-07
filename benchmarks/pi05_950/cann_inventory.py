@@ -13,6 +13,7 @@ CUSTOM = (
     "gated_ada_950", "decoder_rope_950", "action_qkv_950", "action_ada_gu_950",
     "action_input_950", "action_update_950", "action_gu_950", "action_out_950", "down_split",
 )
+CUSTOM_ATTENTION = {"vision": "vision_fa_950", "gemma": "prefix_fa_950", "action": "action_fa_950"}
 
 
 def inventory(root):
@@ -32,7 +33,7 @@ def inventory(root):
             stage = "action"
         if "FusedInferAttentionScore" in name:
             kind = "attention"
-        elif "action_fa_950" in name:
+        elif stage in CUSTOM_ATTENTION and CUSTOM_ATTENTION[stage] in name:
             kind = "custom_attention"
         elif any(k in name for k in CUSTOM):
             kind = "custom"

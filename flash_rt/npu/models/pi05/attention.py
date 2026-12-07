@@ -1,10 +1,12 @@
-"""Setup-owned shared pages for the action decoder's bidirectional attention."""
+"""Bidirectional attention for the vision, prefix and action stages."""
+import ctypes as C
 import os
 from dataclasses import dataclass
 
 import torch
 
-from .pipeline import DEC_HD, DEC_NH, DEC_NKV
+from flash_rt.npu.core.native_kernels import _Dispatch950, _NativeLibrary
+from .pipeline import DEC_HD, DEC_NH, DEC_NKV, ENC_HD, ENC_NH, ENC_NKV, VIS_HD, VIS_NH
 
 # The attention kernel's key tile. One L0B slot has to be exactly half the
 # buffer for a K split to accumulate, which at BF16 and HD 256 fixes it at 64.
@@ -30,6 +32,45 @@ def fused_infer_attention(q, k, v, nh: int, nkv: int, scale=None):
         num_query_heads=nh, num_key_value_heads=nkv, softmax_scale=scale,
         input_layout="BSH", sparse_mode=0)
     return out.reshape(q.shape)
+
+
+class PrefillFA950(_Dispatch950, _NativeLibrary):
+    """Use fixed BF16 kernels for matching SigLIP and Gemma self-attention."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.vision = self.library.flashrt_npu_vision_fa
+            self.prefix = self.library.flashrt_npu_prefix_fa
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.vision.argtypes = [C.c_void_p] * 5
+        self.prefix.argtypes = [C.c_void_p] * 5 + [C.c_int]
+        self.vision.restype = self.prefix.restype = C.c_int
+
+    def __call__(self, q, k, v, nh, nkv, scale=None):
+        # SigLIP pads each 72-wide head to 80 for Cube alignment. The scale
+        # still uses 72. Keep the two cameras in separate attention batches.
+        if (nh == nkv == VIS_NH and q.shape == k.shape == v.shape == (2, 256, 1280)
+                and scale == VIS_HD ** -0.5):
+            launch, extra = self.vision, ()
+        elif (nh == ENC_NH and nkv == ENC_NKV and q.ndim == 2
+              and 513 <= q.shape[0] <= 768 and q.shape[1] == ENC_NH * ENC_HD
+              and k.shape == v.shape == (q.shape[0], ENC_HD)
+              and (scale is None or scale == ENC_HD ** -0.5)):
+            launch, extra = self.prefix, (q.shape[0],)
+        else:
+            return fused_infer_attention(q, k, v, nh, nkv, scale)
+        if q.device.type != "npu" or any(
+                t.device != q.device or t.dtype != torch.bfloat16 or not t.is_contiguous()
+                for t in (q, k, v)):
+            return fused_infer_attention(q, k, v, nh, nkv, scale)
+        out = torch.empty_like(q)
+        rc = launch(torch.npu.current_stream(q.device).npu_stream,
+                    *(t.data_ptr() for t in (q, k, v, out)), *extra)
+        if rc:
+            raise RuntimeError(f"950 prefill attention rejected launch ({rc})")
+        return out
 
 
 @dataclass(frozen=True)

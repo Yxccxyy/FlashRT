@@ -64,6 +64,7 @@ if hasattr(pipe._ada_kernel, "library"):
     library = Path(pipe._ada_kernel.library._name)
     meta["gated_ada_library_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
 meta["fused_ops"] = getattr(pipe, "_fused_ops", False)
+meta["prefill_attention"] = getattr(pipe._full_attention, "__name__", type(pipe._full_attention).__name__)
 for key in ("encoder_norm", "action_tail", "vision.native"):
     meta[key] = type(pipe.wb[key]).__name__ if key in pipe.wb else "torch"
 meta["image_input"] = type(pipe._image_patches).__name__ if pipe._image_patches is not None else "torch"
