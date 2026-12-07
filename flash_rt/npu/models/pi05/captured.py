@@ -7,6 +7,11 @@ from flash_rt.npu.core.linear import linear
 from flash_rt.npu.models.pi05 import pipeline as npu_pl
 from flash_rt.npu.models.pi05 import fast as npu_fast
 
+# Eager replays before capture, so aclnn workspace/layouts are stable when the
+# graph is recorded. One pass is enough for layout stabilisation; more only
+# re-runs the (shared across buckets) vision+encoder work during fixed setup.
+CAPTURE_WARMUP_ITERS = 1
+
 
 class _CapturedRunner:
     """One captured full-frame execution at a fixed prompt length.
@@ -240,7 +245,7 @@ class _CapturedRunner:
     def capture(self):
         from flash_rt.npu.core.npu_graph import NpuGraph
         # warm-up replays so aclnn workspace/layouts are stable before capture
-        for _ in range(3):
+        for _ in range(CAPTURE_WARMUP_ITERS):
             self._run()
         torch.npu.synchronize()
         g = NpuGraph(stream=getattr(self, "stream", None))
