@@ -79,6 +79,8 @@ meta["encoder_projection"] = (type(pipe._prefix_projection).__name__
                               if getattr(pipe, "_prefix_projection", None) is not None else "torch")
 out_kernel = pipe.wfast.get("action_out_kernel")
 meta["action_out"] = type(out_kernel).__name__ if out_kernel is not None else "torch"
+fa = pipe.wfast.get("action_fa_kernel")
+meta["action_fa"] = type(fa).__name__ if fa is not None else "cann"
 qkv = pipe.wfast.get("action_qkv_kernel")
 meta["action_qkv"] = type(qkv).__name__ if qkv is not None else "torch"
 rope = qkv if qkv is not None else pipe._decoder_rope

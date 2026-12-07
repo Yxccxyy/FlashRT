@@ -32,6 +32,8 @@ def inventory(root):
             stage = "action"
         if "FusedInferAttentionScore" in name:
             kind = "attention"
+        elif "action_fa_950" in name:
+            kind = "custom_attention"
         elif any(k in name for k in CUSTOM):
             kind = "custom"
         elif name.startswith("aclnn") or name in ("AddLayerNorm", "RmsNorm"):

@@ -1,0 +1,130 @@
+{
+  "card": "0",
+  "frames": 214,
+  "bitwise_equal": true,
+  "new_first": true,
+  "faster": 214,
+  "old_ms": {
+    "p05": 18.204220294952393,
+    "p50": 18.237586975097656,
+    "p95": 18.297178745269775,
+    "max": 18.319610595703125
+  },
+  "new_ms": {
+    "p05": 16.65831069946289,
+    "p50": 16.676345825195312,
+    "p95": 16.693703651428223,
+    "max": 16.707258224487305
+  },
+  "saved_ms": {
+    "p05": 1.5241599082946777,
+    "p50": 1.5600004196166992,
+    "p95": 1.6219632148742675,
+    "max": 1.6539859771728516
+  },
+  "profiles": {
+    "frame": 23,
+    "old": {
+      "kernels": 1353,
+      "kernel_sum_ms": 18.208934,
+      "norm_ms": 0.088015,
+      "action_attention_ms": 3.100894,
+      "remaining": 0,
+      "stages": [
+        [
+          "image",
+          "custom",
+          2,
+          0.035034
+        ],
+        [
+          "vision",
+          "custom",
+          110,
+          1.927674
+        ],
+        [
+          "vision",
+          "attention",
+          27,
+          0.312851
+        ],
+        [
+          "gemma",
+          "custom",
+          87,
+          6.945471
+        ],
+        [
+          "gemma",
+          "attention",
+          17,
+          0.523807
+        ],
+        [
+          "action",
+          "custom",
+          930,
+          5.363203
+        ],
+        [
+          "action",
+          "attention",
+          180,
+          3.100894
+        ]
+      ]
+    },
+    "new": {
+      "kernels": 1353,
+      "kernel_sum_ms": 16.631525,
+      "norm_ms": 0.087196,
+      "action_attention_ms": 1.556694,
+      "remaining": 0,
+      "stages": [
+        [
+          "image",
+          "custom",
+          2,
+          0.035178
+        ],
+        [
+          "vision",
+          "custom",
+          110,
+          1.925614
+        ],
+        [
+          "vision",
+          "attention",
+          27,
+          0.313293
+        ],
+        [
+          "gemma",
+          "custom",
+          87,
+          6.947923
+        ],
+        [
+          "gemma",
+          "attention",
+          17,
+          0.526013
+        ],
+        [
+          "action",
+          "custom",
+          930,
+          5.32681
+        ],
+        [
+          "action",
+          "custom_attention",
+          180,
+          1.556694
+        ]
+      ]
+    }
+  }
+}

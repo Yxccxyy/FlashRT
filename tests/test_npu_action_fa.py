@@ -1,0 +1,90 @@
+"""Action MQA routing and the 950DT BF16 rounding contract."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import torch
+
+from flash_rt.npu.core.native_kernels import ActionFA950
+from flash_rt.npu.models.pi05 import fast
+
+
+@pytest.mark.parametrize("chunk,length,expected", [
+    (50, 640, False), (50, 641, True), (50, 716, True),
+    (50, 768, True), (50, 769, False), (10, 716, False),
+])
+def test_action_fa_range(chunk, length, expected):
+    assert ActionFA950.supports(chunk, length) is expected
+
+
+def test_cpu_buffers_never_reach_pointer_abi():
+    op = ActionFA950.__new__(ActionFA950)
+    q = torch.empty(50, 2048, dtype=torch.bfloat16)
+    k = torch.empty(716, 256, dtype=torch.bfloat16)
+    with pytest.raises(ValueError, match="BF16 NPU"):
+        op(q, k, k)
+
+
+@pytest.mark.parametrize("total,available,padded", [
+    (716, True, True), (716, False, False), (769, True, False),
+])
+def test_graph_owns_padding(monkeypatch, total, available, padded):
+    from flash_rt.npu.models.pi05.captured import _CapturedRunner
+
+    op = ActionFA950.__new__(ActionFA950)
+    op.launch_padded = Mock() if available else None
+    monkeypatch.setattr(fast, "DEC_L", 1)
+    monkeypatch.setattr(fast, "make_rope_tables", lambda *a, **kw: (None, None))
+    for name in ("zeros", "empty"):
+        alloc = getattr(torch, name)
+        monkeypatch.setattr(torch, name, lambda *a, device, fn=alloc, **kw: fn(*a, **kw))
+    runner = _CapturedRunner({}, 2, total - 512 - 50, 50, 10, None,
+                             wfast={"action_fa_kernel": op}, styles=())
+    assert (runner.attention_kernel is not None) == padded
+    for cache in (runner.kbufs[0], runner.vbufs[0]):
+        assert cache.shape == (768 if padded else total, 256)
+        assert not cache[total:].count_nonzero()
+
+
+def test_padded_launch_requires_full_storage_but_passes_live_length(monkeypatch):
+    op = ActionFA950.__new__(ActionFA950)
+    op.launch_padded = Mock(return_value=0)
+    bound = op.bind_padded(50, 716)
+    device = SimpleNamespace(type="npu")
+
+    def tensor(shape, ptr):
+        return SimpleNamespace(shape=shape, size=lambda i: shape[i], device=device,
+                               dtype=torch.bfloat16, is_contiguous=lambda: True, data_ptr=lambda: ptr)
+
+    q = tensor((50, 2048), 1)
+    k, v = tensor((768, 256), 2), tensor((768, 256), 3)
+    monkeypatch.setattr(torch, "empty_like", lambda x: tensor(x.shape, 4))
+    stream = SimpleNamespace(npu_stream=5)
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(current_stream=lambda _: stream), raising=False)
+    with pytest.raises(ValueError, match="768"):
+        bound(q, tensor((716, 256), 2), v)
+    bound(q, k, v)
+    op.launch_padded.assert_called_once_with(5, 1, 2, 3, 4, 716)
+
+
+@pytest.mark.parametrize("total,route", [(716, "native"), (769, "fallback"), (716, "explicit")])
+def test_decoder_routes_only_live_kv(monkeypatch, total, route):
+    monkeypatch.setattr(fast, "DEC_L", 1)
+    monkeypatch.setattr(fast, "_ada_opt", lambda x, style: (x, 1))
+    for name in ("action_out", "action_gu", "action_down"):
+        monkeypatch.setattr(fast, name, lambda x, *_: x)
+    x = torch.zeros(50, 1)
+    cache = torch.empty(800, 256)
+    calls = {name: Mock(return_value=x) for name in ("native", "fallback", "explicit")}
+    calls["native"].supports = ActionFA950.supports
+    weights = {"action_fa_kernel": calls["native"], "action_qkv_kernel": lambda *_: x,
+               f"{fast._DP}.0.qkv.packed": None}
+    fast.decoder_step_fast_nocat(
+        x, [cache], [cache], weights, [None], [None], None, total - 50, 50,
+        cos_t=x, sin_t=x, full_attention=calls["fallback"],
+        attention_kernel=calls["explicit"] if route == "explicit" else None)
+    assert [name for name, call in calls.items() if call.called] == [route]
+    _, k, v, *heads = calls[route].call_args.args
+    assert k.shape == v.shape == (800 if route == "explicit" else total, 256)
+    assert k.data_ptr() == v.data_ptr() == cache.data_ptr()
+    assert heads == ([8, 1] if route == "fallback" else [])

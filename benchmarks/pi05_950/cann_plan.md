@@ -1,5 +1,7 @@
 # π0.5 在 950DT 上的非 Attention 算子融合
 
+> 本页保留替换动作 Attention 之前的结果。后续的 [动作专家 FA](action_fa/README.md) 替换其中 180 次调用。下方 `paired_fusions.py all` 仍复现本页对照，直接运行当前版本的 `measure.py` 会包含新的 FA。
+
 在 **B=1、双相机、BF16、50 步动作、10 轮去噪** 的实测图中，非 Attention 的 CANN 调用已全部替换。开启 `FLASHRT_NPU_FUSED_OPS=1` 并重新加载模型即可使用。编译、图运行时和自研 Ascend C 内核仍依赖 CANN。
 
 ## 性能

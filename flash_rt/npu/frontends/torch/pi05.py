@@ -161,11 +161,12 @@ class Pi05TorchFrontendNpu:
             npu_fast.pack_encoder_out_(self.wb, EncoderOut950())
             if self.chunk_size == 50:
                 from flash_rt.npu.core.native_kernels import (
-                    ActionAdaGU950, ActionDown950, ActionGU950, ActionOut950, ActionQKV950,
+                    ActionAdaGU950, ActionDown950, ActionFA950, ActionGU950, ActionOut950, ActionQKV950,
                 )
                 from flash_rt.npu.core.action_tail import ActionTail950
                 self.wb["action_tail"] = ActionTail950(self.wb)
                 self.wb["action_qkv_kernel"] = ActionQKV950()
+                self.wb["action_fa_kernel"] = ActionFA950()
                 npu_fast.pack_action_out_(self.wb, ActionOut950())
                 npu_fast.pack_action_gu_(self.wb, ActionGU950())
                 self.wb["action_ada_gu_kernel"] = ActionAdaGU950()

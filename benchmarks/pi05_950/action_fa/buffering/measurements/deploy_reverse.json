@@ -1,0 +1,22 @@
+{
+  "card": "6",
+  "device": "Ascend950DT_9582",
+  "frames": 214,
+  "baseline": "base",
+  "noise_seed": 19,
+  "new_first": true,
+  "bitwise_equal": true,
+  "checked_cache_tails": 180,
+  "variants": {
+    "base": {
+      "p50_ms": 16.637741088867188,
+      "p95_ms": 16.656347274780273
+    },
+    "serving": {
+      "p50_ms": 16.57274341583252,
+      "p95_ms": 16.598512363433837,
+      "faster": 214,
+      "saved_p50_ms": 0.06465911865234375
+    }
+  }
+}

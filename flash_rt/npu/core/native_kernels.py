@@ -174,6 +174,64 @@ class ActionQKV950(_Dispatch950, _NativeLibrary):
         return query
 
 
+class ActionFA950(_Dispatch950, _NativeLibrary):
+    """Unmasked MQA for 50 actions, 8 query heads and one shared KV head."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.launch = self.library.flashrt_npu_action_fa
+        except AttributeError as exc:
+            raise ImportError(f"Rebuild {self.library._name} with {self.build_script}") from exc
+        self.launch.argtypes = [C.c_void_p] * 5 + [C.c_int]
+        self.launch.restype = C.c_int
+        self.launch_padded = getattr(self.library, "flashrt_npu_action_fa_padded", None)
+        if self.launch_padded is not None:
+            self.launch_padded.argtypes = self.launch.argtypes
+            self.launch_padded.restype = C.c_int
+
+    @staticmethod
+    def supports(chunk, length):
+        # Only specialize the validated six-panel KV range.
+        return chunk == 50 and 641 <= length <= 768
+
+    def bind_padded(self, chunk, length):
+        """Bind a graph-owned KV cache whose unused rows remain zero."""
+        if self.launch_padded is None or not self.supports(chunk, length):
+            return None
+        return _PaddedActionFA950(self, length)
+
+    def __call__(self, q, k, v):
+        return self._run(q, k, v, k.size(0), padded=False)
+
+    def _run(self, q, k, v, length, *, padded):
+        import torch
+        rows = _PaddedActionFA950.capacity if padded else length
+        if (q.shape != (50, 2048) or k.shape != (rows, 256) or v.shape != k.shape
+                or not self.supports(q.size(0), length) or q.device.type != "npu"
+                or any(t.device != q.device or t.dtype != torch.bfloat16 or not t.is_contiguous()
+                       for t in (q, k, v))):
+            expected = str(rows) if padded else "641..768"
+            raise ValueError(f"expected contiguous BF16 NPU Q [50,2048], K/V [{expected},256]")
+        out = torch.empty_like(q)
+        launch = self.launch_padded if padded else self.launch
+        rc = launch(torch.npu.current_stream(q.device).npu_stream,
+                    *(t.data_ptr() for t in (q, k, v, out)), length)
+        if rc:
+            raise RuntimeError(f"action attention launch rejected arguments ({rc})")
+        return out
+
+
+@dataclass(frozen=True)
+class _PaddedActionFA950:
+    kernel: ActionFA950
+    length: int
+    capacity = 768
+
+    def __call__(self, q, k, v):
+        return self.kernel._run(q, k, v, self.length, padded=True)
+
+
 class ActionGU950(_Dispatch950, _NativeLibrary):
     """Project 50 action tokens and apply tanh GeGLU on the paired Vector cores."""
 

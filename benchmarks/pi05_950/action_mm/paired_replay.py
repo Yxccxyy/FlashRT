@@ -105,8 +105,10 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
                                 precision="bf16", use_fp8=False, action_horizon=50,
                                 num_steps=10, num_views=2)
     new = model.pipeline
-    # Historical comparisons retain the projection paths they originally measured.
+    # Keep each historical comparison on its original attention and projection paths.
+    new.wfast = dict(new.wfast)
     if compare_latest is None:
+        new.wfast.pop("action_fa_kernel", None)
         new.wb = dict(new.wb)
         if "vision.native" in new.wb:
             from flash_rt.npu.models.pi05.vision_950 import restore_vision_
@@ -119,8 +121,6 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
         restore_encoder_out(new.wfe, fast)
         if not compare_encoder_down:
             restore_encoder_down(new.wfe, fast)
-    if not keep_action_out or not keep_action_qkv or standalone_gu:
-        new.wfast = dict(new.wfast)
     if not keep_action_out:
         restore_action_out(new.wfast, fast)
     if not keep_action_qkv:
@@ -128,7 +128,6 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     if standalone_gu:
         new.wfast.pop("action_ada_gu_kernel", None)
     # Share immutable weights and give each path its own captured graphs.
-    # Only the projection being measured changes between paths.
     old = copy.copy(new)
     old._runners, old._lat, old.wfast = {}, [], dict(new.wfast)
     if compare_latest is not None:

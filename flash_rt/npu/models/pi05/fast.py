@@ -695,6 +695,10 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
     x = x_t
     pending = pending_gate = None
     qkv_kernel = wf.get("action_qkv_kernel") if use_tbl and chunk == 50 else None
+    total = prefix_len + chunk
+    fa = wf.get("action_fa_kernel")
+    if fa is not None and not fa.supports(chunk, total):
+        fa = None
     joint = wf.get("action_ada_gu_kernel") if ada_kernel is not None else None
     for i in range(DEC_L):
         p = f"{_DP}.{i}"
@@ -703,7 +707,6 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
             x_mod, x = ada_kernel(x, pending, pending_gate, gamma, shift)
         else:
             x_mod, gate_a = _ada_opt(x, style_attn[i])
-        total = prefix_len + chunk
         if qkv_kernel is not None:
             q_rot = qkv_kernel(x_mod, wf[p + ".qkv.packed"], cos_t, sin_t,
                                kbufs[i], vbufs[i], prefix_len)
@@ -729,6 +732,8 @@ def decoder_step_fast_nocat(x_t, kbufs, vbufs, wf, style_attn, style_mlp,
                 vbufs[i][prefix_len:total].copy_(v)
         if attention_kernel is not None:
             o = attention_kernel(q_rot, kbufs[i], vbufs[i])
+        elif fa is not None:
+            o = fa(q_rot, kbufs[i][:total], vbufs[i][:total])
         else:
             o = full_attention(q_rot, kbufs[i][:total], vbufs[i][:total],
                                 DEC_NH, DEC_NKV)

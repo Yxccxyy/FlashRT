@@ -1,6 +1,6 @@
 # π0.5 在昇腾 950DT 上的推理测量
 
-**[最新融合结果、算子清单和复测命令](cann_plan.md)**。双相机、50 步动作的实测图已降至 1353 次调用，其中 1129 次自研，224 次为 CANN Attention。下文按开发顺序保留历史实验。
+**[动作专家 FlashAttention 实测](action_fa/README.md)** · [此前的非 Attention 融合](cann_plan.md)。双相机、50 步动作、KV 长度 716 的实测图共 1353 次调用，其中 1309 次自研，44 次为 SigLIP 和 Gemma 的 CANN Attention。下文按开发顺序保留历史实验。
 
 ## 第一步基线
 

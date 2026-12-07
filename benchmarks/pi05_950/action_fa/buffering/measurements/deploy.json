@@ -1,0 +1,36 @@
+{
+  "card": "6",
+  "device": "Ascend950DT_9582",
+  "frames": 214,
+  "baseline": "base",
+  "noise_seed": 19,
+  "new_first": false,
+  "bitwise_equal": true,
+  "checked_cache_tails": 180,
+  "variants": {
+    "base": {
+      "p50_ms": 16.637157440185547,
+      "p95_ms": 16.664986991882323,
+      "profile": {
+        "frame": 23,
+        "kernels": 1353,
+        "fa_calls": 180,
+        "fa_ms": 1.5499050000000012,
+        "kernel_sum_ms": 16.60735099999999
+      }
+    },
+    "serving": {
+      "p50_ms": 16.577414512634277,
+      "p95_ms": 16.596578502655028,
+      "faster": 214,
+      "saved_p50_ms": 0.060967445373535156,
+      "profile": {
+        "frame": 23,
+        "kernels": 1353,
+        "fa_calls": 180,
+        "fa_ms": 1.4818859999999996,
+        "kernel_sum_ms": 16.552018999999994
+      }
+    }
+  }
+}

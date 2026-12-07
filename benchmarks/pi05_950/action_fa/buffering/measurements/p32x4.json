@@ -1,0 +1,33 @@
+{
+  "kernel": "_ZN8buffered15buffered_fa_950ILi32ELi4EEEvPhS1_S1_S1_i",
+  "launches": 5,
+  "medians": {
+    "task_us": 11.929119,
+    "read_main_memory_KB": 24796.0,
+    "write_main_memory_KB": 200.0,
+    "aic_cores": 32,
+    "aic_active": 32,
+    "aic_all_compute_pct": 9.19639375,
+    "aic_active_mean_total_us": 10.1259279375,
+    "aic_active_mean_compute_us": 0.930909,
+    "aic_active_mean_compute_pct": 9.19639375,
+    "aic_active_mean_scalar_us": 1.385587125,
+    "aic_active_mean_mte2_us": 8.66392046875,
+    "aic_active_mean_mte2_pct": 85.358146875,
+    "aic_active_mean_mte3_us": 0.001212,
+    "aic_active_mean_mte1_us": 2.34488628125,
+    "aic_active_mean_fixpipe_us": 0.809393875,
+    "aic_active_max_total_us": 10.404243,
+    "aiv_cores": 64,
+    "aiv_active": 64,
+    "aiv_all_compute_pct": 23.989946875,
+    "aiv_active_mean_total_us": 10.180662890625,
+    "aiv_active_mean_compute_us": 2.441467765625,
+    "aiv_active_mean_compute_pct": 23.989946875,
+    "aiv_active_mean_scalar_us": 1.449564421875,
+    "aiv_active_mean_mte2_us": 0.003636,
+    "aiv_active_mean_mte2_pct": 0.0357359375,
+    "aiv_active_mean_mte3_us": 0.460842765625,
+    "aiv_active_max_total_us": 10.450909
+  }
+}

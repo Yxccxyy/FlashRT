@@ -1,0 +1,28 @@
+scope,name,count,sum_ms,pct_kernel_time
+kernel,_ZN10encoder_gu14encoder_gu_950ILi112ELb1ELb1EEEvPhS1_S1_ii,17,4.06595,24.42
+kernel,_ZN12encoder_down16encoder_down_950ILi176ELi256ELi64ELi128ELi4EEEvPhS1_S1_S1_i,17,1.94576,11.686
+kernel,_ZN10action_ada17action_ada_gu_950ILi6ELi4EEEvPhS1_S1_S1_S1_S1_S1_S1_S1_,180,1.77207,10.643
+kernel,_ZN9action_fa13action_fa_950ILi32ELi128EEEvPhS1_S1_S1_i,180,1.55709,9.352
+kernel,_ZN11action_down10down_splitILi8ELb0EEEvPhS1_S1_S1_ii,180,1.25368,7.53
+kernel,_ZN10action_qkv14action_qkv_950ILi64ELi128EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.93526,5.617
+kernel,_ZN10action_out14action_out_950ILi32ELi256ELi128EEEvPhS1_S1_,180,0.88301,5.303
+kernel,FusedInferAttentionScore,44,0.84035,5.047
+kernel,_ZN6vision19vision_residual_950ILNS_2OpE3ELi4352EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_,27,0.64021,3.845
+kernel,_ZN6vision14vision_fc1_950EPhS0_S0_S0_,27,0.5066,3.043
+kernel,_ZN11encoder_qkv14encoder_cv_950ILi112EEEvPhS1_S1_S1_S1_S1_S1_ii,18,0.49309,2.961
+kernel,_ZN6vision14vision_qkv_950EPhS0_S0_S0_,27,0.48101,2.889
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb1EEEvPhS1_S1_S1_S1_S1_S1_i,180,0.42865,2.574
+kernel,_ZN11encoder_out15encoder_out_950ILi176ELi256ELi128ELi4EEEvPhS1_S1_S1_S1_S1_S1_i,17,0.35667,2.142
+kernel,_ZN6vision19vision_residual_950ILNS_2OpE1ELi1280EEEvPhS2_S2_S2_S2_S2_S2_S2_S2_,27,0.284,1.706
+kernel,_Z15encoder_rms_950PhS_S_i,18,0.08675,0.521
+kernel,_ZN8image95015image_embed_950ILi128EEEvPhS1_S1_S1_S1_,1,0.03057,0.184
+kernel,_ZN12_GLOBAL__N_113gated_ada_950ILb0EEEvPhS1_S1_S1_S1_S1_S1_i,10,0.02484,0.149
+kernel,_ZN11action_tail16action_input_950EPhS0_S0_S0_,10,0.02331,0.14
+kernel,_ZN11action_tail17action_update_950ILb0ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f,9,0.02064,0.124
+kernel,_ZN6vision18vision_project_950EPhS0_S0_S0_S0_i,1,0.00993,0.06
+kernel,_ZN8image95014image_pack_950EPhS0_S0_S0_,1,0.00404,0.024
+kernel,_ZN6vision15vision_norm_950EPhS0_S0_S0_,1,0.00382,0.023
+kernel,_ZN11action_tail17action_update_950ILb1ELb0EEEvPhS1_S1_S1_S1_S1_S1_S1_f,1,0.00288,0.017
+encoder_sequence,"Gate, Up and GeGLU",17,4.06595,24.42
+encoder_sequence,MLP Down and residual,17,1.94576,11.686
+encoder_sequence,QKV mixed projection and rotary,18,0.49309,2.961

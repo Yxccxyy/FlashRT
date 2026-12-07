@@ -25,7 +25,7 @@ the standard 950DT BF16 path. Value `1` enables the full set together.
 
 The [950DT trace and paired replay report](../benchmarks/pi05_950/cann_plan.md)
 covers batch 1, two cameras, BF16, 50 actions and 10 denoising steps. In the
-measured graph only Attention uses stock CANN operators. Setup, tokenization
+current graph only SigLIP and Gemma attention use stock CANN operators. Setup, tokenization
 and graph capture are outside that count.
 
 - [Image input](../benchmarks/pi05_950/image/README.md) uses two kernels for
@@ -56,8 +56,15 @@ and graph capture are outside that count.
   update. The last update can also write the seven denormalized action channels.
 - With an action horizon of 50, the graph decoder packs matching rotary
   channels together at load time. One kernel projects Q/K/V, rotates Q/K
-  and writes the action suffix of the KV cache. Attention still uses CANN.
+  and writes the action suffix of the KV cache.
   See the [action QKV measurements](../benchmarks/pi05_950/action_mm/qkv/README.md).
+- [Action FlashAttention](../benchmarks/pi05_950/action_fa/README.md)
+  runs on 950DT for 50 actions and 641 through 768 live KV rows. Dense BF16
+  graphs zero-pad the cache once to 768 rows and use [three K and three V
+  buffers](../benchmarks/pi05_950/action_fa/buffering/README.md) on each of
+  13 Cube cores. Softmax uses the live length. Other
+  lengths retain the existing attention path. Rebuild the 950 library
+  before enabling the fused kernels after an upgrade.
 - At the same horizon, the action attention output projection uses 32 Cube
   cores. Each core computes the full reduction for 32 columns. See the
   [output projection measurements](../benchmarks/pi05_950/action_mm/out/README.md).

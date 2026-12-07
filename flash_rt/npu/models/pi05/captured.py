@@ -59,6 +59,12 @@ class _CapturedRunner:
                     self.attention_kernel = TransposedDecoderAttention.create(plen, chunk)
                 else:
                     self.attention_kernel = PagedDecoderAttention.create(plen + chunk, chunk)
+            elif decoder_int8 is None:
+                # Explicit capacity zero-initializes the cache once. Prefix and
+                # action writes stop at plen + chunk for this graph's lifetime.
+                bind = getattr(wfast.get("action_fa_kernel"), "bind_padded", None)
+                if bind is not None:
+                    self.attention_kernel = bind(chunk, plen + chunk)
             transposed = getattr(self.attention_kernel, "transposed", False)
             capacity = (None if transposed else
                         (self.attention_kernel.capacity if self.attention_kernel else None))
