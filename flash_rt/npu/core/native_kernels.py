@@ -282,10 +282,10 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
             return None
         return _PaddedActionFA950(self, length, valid)
 
-    def __call__(self, q, k, v):
-        return self._run(q, k, v, k.size(0), padded=False)
+    def __call__(self, q, k, v, *, out=None):
+        return self._run(q, k, v, k.size(0), padded=False, out=out)
 
-    def _run(self, q, k, v, length, *, padded, valid=None):
+    def _run(self, q, k, v, length, *, padded, valid=None, out=None):
         import torch
         rows = _panel_capacity(length) if padded else length
         if (q.shape != (self.chunk, 2048) or k.shape != (rows, 256) or v.shape != k.shape
@@ -294,7 +294,19 @@ class ActionFA950(_Dispatch950, _NativeLibrary):
                        for t in (q, k, v))):
             expected = str(rows) if padded else ("523..778" if self.chunk == 10 else "641..768")
             raise ValueError(f"expected contiguous BF16 NPU Q [{self.chunk},2048], K/V [{expected},256]")
-        out = torch.empty_like(q)
+        if out is None:
+            out = torch.empty_like(q)
+        else:
+            if (out.shape != q.shape or out.device != q.device or out.dtype != q.dtype
+                    or not out.is_contiguous()):
+                raise ValueError("action attention output must match Q shape, device and dtype "
+                                 "and be contiguous")
+            # Each launch reads its inputs while writing the caller's contiguous slice.
+            start = out.data_ptr()
+            end = start + out.nbytes
+            for t in (q, k, v, valid):
+                if t is not None and t.data_ptr() < end and start < t.data_ptr() + t.nbytes:
+                    raise ValueError("action attention output must not overlap inputs")
         launch = self.launch_padded if padded else self.launch
         extra = ()
         if valid is not None:
@@ -321,8 +333,8 @@ class _PaddedActionFA950:
     def capacity(self):
         return _panel_capacity(self.length)
 
-    def __call__(self, q, k, v):
-        return self.kernel._run(q, k, v, self.length, padded=True, valid=self.valid)
+    def __call__(self, q, k, v, *, out=None):
+        return self.kernel._run(q, k, v, self.length, padded=True, valid=self.valid, out=out)
 
 
 class ActionGU950(_Dispatch950, _NativeLibrary):

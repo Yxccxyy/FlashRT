@@ -314,8 +314,7 @@ class Pi05TorchFrontendNpu:
             if runner is None:
                 runner = self._make_runner(length)
 
-        ids = torch.tensor(tokens, dtype=torch.long, device=self.wb[npu_pl._LM].device)
-        emb = F.embedding(ids, self.wb[npu_pl._LM]) * float(npu_pl.ENC_D ** 0.5)
+        emb = self._language_embeddings(tokens)
         with runner.native.lock if runner.native is not None else nullcontext():
             runner.set_language_embeddings(emb)
             if runner._graph is not None:
@@ -325,6 +324,10 @@ class Pi05TorchFrontendNpu:
                 runner.capture()
                 self._runners[length] = runner
         self._active_runner = runner
+
+    def _language_embeddings(self, tokens):
+        ids = torch.tensor(tokens, dtype=torch.long, device=self.wb[npu_pl._LM].device)
+        return F.embedding(ids, self.wb[npu_pl._LM]) * float(npu_pl.ENC_D ** 0.5)
 
     # ── observation contract ───────────────────────────────────────────
     def _stack_observation(self, observation: dict) -> torch.Tensor:
@@ -474,31 +477,38 @@ class Pi05TorchFrontendNpu:
         robot = unnorm[:, :LIBERO_ACTION_DIM]
         return {"actions": robot, "raw_actions": raw}
 
-    def _infer_native(self, runner, observation, noise):
+    def _stage_native(self, runner, observation, noise):
         images = observation.get("images")
         if images is None:
             keys = ("image", "wrist_image", "wrist_image_right")
             images = [observation[key] for key in keys[:self.num_views]]
         if len(images) != self.num_views:
             raise ValueError(f"expected {self.num_views} camera views")
+        for index, image in enumerate(images):
+            image = np.asarray(image)
+            if image.dtype != np.uint8 or image.shape != (224, 224, 3):
+                raise ValueError("each view must be a uint8 (224,224,3) array")
+            np.copyto(runner.host_images.array[index], image)
+        if noise is None:
+            runner.host_noise.array[:] = np.random.standard_normal(runner.host_noise.shape)
+        else:
+            noise = np.asarray(noise, dtype=np.float32)
+            if noise.shape != runner.host_noise.shape:
+                raise ValueError(f"noise must have shape {runner.host_noise.shape}")
+            np.copyto(runner.host_noise.array, noise)
+
+    @staticmethod
+    def _native_result(runner):
+        # Returned arrays own their storage and survive the next replay.
+        return {"actions": runner.host_robot.array.copy(),
+                "raw_actions": runner.host_raw.array.copy()}
+
+    def _infer_native(self, runner, observation, noise):
         with runner.native.lock:
-            for index, image in enumerate(images):
-                image = np.asarray(image)
-                if image.dtype != np.uint8 or image.shape != (224, 224, 3):
-                    raise ValueError("each view must be a uint8 (224,224,3) array")
-                np.copyto(runner.host_images.array[index], image)
-            if noise is None:
-                runner.host_noise.array[:] = np.random.standard_normal(runner.host_noise.shape)
-            else:
-                noise = np.asarray(noise, dtype=np.float32)
-                if noise.shape != runner.host_noise.shape:
-                    raise ValueError(f"noise must have shape {runner.host_noise.shape}")
-                np.copyto(runner.host_noise.array, noise)
+            self._stage_native(runner, observation, noise)
             runner.native.execute()
             self._lat.append(runner.native.last_replay_ms)
-            # Returned arrays own their storage and survive the next replay.
-            return {"actions": runner.host_robot.array.copy(),
-                    "raw_actions": runner.host_raw.array.copy()}
+            return self._native_result(runner)
 
     # ── reports / precision ────────────────────────────────────────────
     def reference_actions(self, observation: dict, noise: Optional[np.ndarray]):

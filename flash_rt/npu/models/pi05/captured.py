@@ -205,7 +205,8 @@ class _CapturedRunner:
             table[plen:].copy_(source[length:length + self.chunk])
         self._active_lang_len = length
 
-    def _run(self):
+    def _encode(self):
+        """Populate the request KV cache, including the direct-write path."""
         patch_tokens = None
         if self.norm_stats is not None:
             if self.image_patches is not None:
@@ -229,7 +230,6 @@ class _CapturedRunner:
                                               atten_mask=self.encoder_mask)
         else:
             cache = npu_pl.encoder_pass(pref, self.wb)
-        x_t = self.noise
         plen = pref.shape[0]
         fast = self.wfast is not None and self.styles is not None
         if fast and self.prefix_projection is None:
@@ -239,6 +239,12 @@ class _CapturedRunner:
                                         kernels=self.decoder_int8.kernels)
             else:
                 npu_fast.fill_kv_prefix(cache, self.kbufs, self.vbufs, plen)
+        return cache, plen
+
+    def _run(self):
+        cache, plen = self._encode()
+        fast = self.wfast is not None and self.styles is not None
+        x_t = self.noise
         for s in range(self.num_steps):
             if self.action_tail is not None:
                 act = self.action_tail.input(x_t)

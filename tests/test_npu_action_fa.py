@@ -142,3 +142,38 @@ def test_short_fa_dispatch(monkeypatch, length, capacity):
     library.flashrt_npu_action_fa_padded_valid_10.assert_called_once_with(5, 1, 2, 3, 4, length, 6)
     with pytest.raises(ValueError, match="BF16 NPU"):
         op.bind_padded(10, length)(tensor((50, 2048), 1), k, v)
+
+
+def test_action_fa_writes_supplied_slice_and_rejects_unsafe_outputs(monkeypatch):
+    op = ActionFA950.__new__(ActionFA950)
+    op.chunk = 10
+    op.launch_padded = None
+    op.launch_padded_valid = Mock(return_value=0)
+    device = SimpleNamespace(type="npu")
+    stream = SimpleNamespace(npu_stream=5)
+    monkeypatch.setattr(torch, "npu", SimpleNamespace(current_stream=lambda _: stream), raising=False)
+
+    def tensor(t):
+        return SimpleNamespace(shape=t.shape, size=t.size, device=device, dtype=t.dtype,
+                               is_contiguous=t.is_contiguous, data_ptr=t.data_ptr,
+                               numel=t.numel, nbytes=t.nbytes)
+
+    buf = torch.empty(50, 2048, dtype=torch.bfloat16)
+    q = tensor(buf[:10])
+    k = tensor(torch.empty(768, 256, dtype=buf.dtype))
+    v = tensor(torch.empty(768, 256, dtype=buf.dtype))
+    valid = tensor(torch.tensor(600, dtype=torch.int32))
+    bound = op.bind_padded(10, 676, valid)
+    out = tensor(buf[10:20])
+    assert bound(q, k, v, out=out) is out
+    op.launch_padded_valid.assert_called_once_with(
+        5, q.data_ptr(), k.data_ptr(), v.data_ptr(), out.data_ptr(), 676, valid.data_ptr())
+
+    wrong_device = tensor(buf[20:30])
+    wrong_device.device = torch.device("cpu")
+    for bad in (tensor(buf[:9]), tensor(buf[10:20].float()), tensor(buf[::5]), wrong_device):
+        with pytest.raises(ValueError, match="output must match"):
+            bound(q, k, v, out=bad)
+    with pytest.raises(ValueError, match="overlap"):
+        bound(q, k, v, out=tensor(buf[1:11]))
+    assert op.launch_padded_valid.call_count == 1
