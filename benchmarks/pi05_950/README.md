@@ -26,9 +26,9 @@
 
 [动作专家四种矩阵乘基线](action_mm/README.md)对照了模型内耗时、轮换权重和单算子 msprof，并分析 Down 的 Stream-K 分段归约。[Down 静态算子](action_mm/down/README.md)已接入长度 50 的融合路径。[动作专家 Gate+Up 与 GeGLU 融合](action_mm/gate_up/README.md)进一步将整图内核数从 2160 降至 1980。[联合 Gated AdaRMSNorm 和 Gate+Up](action_mm/ada_gu/README.md)后降至 1800。[动作专家 QKV、RoPE 和 KV 写入融合](action_mm/qkv/README.md)后降至 1620。[动作专家 O 投影](action_mm/out/README.md)再替换 180 次 CANN 矩阵乘，内核总数保持 1620。[PaliGemma Down 与残差融合](encoder_down/README.md)进一步降至 1603。[PaliGemma O 投影、残差和 RMSNorm 融合](encoder_out/README.md)后降至 1586。完整结果见[非 Attention 算子替换清单](cann_plan.md)。
 
-## 后续优化用哪组数字对照
+## 历史基线（M=50，分词缓存和算子融合前）
 
-以**连续观测第二遍的 154.77 ms** 对照框架优化，以**图回放 33.16 ms** 对照算子优化。第一次遇到新长度时的等待单列。P95 表示约 95% 的调用在该时间内完成。
+当前算子优化请对照 [M=10 的同卡配对结果](m10/README.md)，分开报告图外输入准备和设备回放。下表保留早期框架耗时与算子耗时，便于追溯。第一次遇到新长度时的等待单列。P95 表示约 95% 的调用在该时间内完成。
 
 | 输入场景 | 次数 | predict 中位数 | predict P95 | 最慢一次 | 图回放中位数 | 新捕图 | 加载分词器 |
 |---|---:|---:|---:|---:|---:|---:|---:|

@@ -195,14 +195,22 @@ def test_fixed_prompt_updates_padding_and_decoder_positions_in_place(dense_encod
         runner.encoder_mask = None
     if not dense_decoder:
         runner.decoder_mask = None
+    runner._active_lang_len = runner.lang_len
     runner.valid_prefix = torch.tensor(plen, dtype=torch.int32)
     ptr = runner.valid_prefix.data_ptr()
     positions = torch.arange(plen + runner.chunk)
     runner.cos_t, runner.sin_t = positions.clone(), -positions
     runner.prompt_rope = tuple(t[vision:].clone() for t in (runner.cos_t, runner.sin_t))
-    for length in (160, 145, 159, 160):
-        runner.set_language_embeddings(torch.full((length, 1), float(length)))
-        assert (runner.lang[:length] == length).all() and not runner.lang[length:].any()
+    layout = [t for t in (runner.valid_prefix, runner.cos_t, runner.sin_t,
+                          runner.encoder_mask, runner.decoder_mask) if t is not None]
+    for value, length in enumerate((160, 145, 145, 159, 1, 160), start=1):
+        previous = runner._active_lang_len
+        versions = [t._version for t in layout]
+        runner.lang[length:].fill_(2)  # The device parity check also poisons padding.
+        runner.set_language_embeddings(torch.full((length, 1), float(value)))
+        if length == previous:
+            assert [t._version for t in layout] == versions
+        assert (runner.lang[:length] == value).all() and not runner.lang[length:].any()
         valid = vision + length
         assert runner.valid_prefix.data_ptr() == ptr
         assert runner.valid_prefix.item() == valid

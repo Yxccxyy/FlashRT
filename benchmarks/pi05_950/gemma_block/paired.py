@@ -51,4 +51,4 @@ def profile(out, *args):
 
 if __name__ == "__main__":
     paired_replay.main(__doc__, profile=profile, keep_action_qkv=True, keep_action_out=True,
-                       keep_prefill=True, compare_latest=configure)
+                       keep_prefill=True, compare_latest=configure, horizon=None)

@@ -81,6 +81,12 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
          keep_action_qkv=False, keep_action_out=False, compare_encoder_down=False,
          compare_encoder_out=False, compare_latest=None, keep_prefill=False, argv=None, horizon=50):
     parser = argparse.ArgumentParser(description=description)
+    # Only comparisons that support both action lengths opt in with horizon=None.
+    if horizon is None:
+        parser.add_argument("--horizon", type=int, choices=(10, 50), default=50,
+                            help="Actions per prediction on both paths (default: 50)")
+    else:
+        parser.set_defaults(horizon=horizon)
     if profile is not None:
         parser.add_argument("--no-profile", action="store_true", help="Skip separate frame 23 traces")
     parser.add_argument("--new-first", action="store_true", help="Reverse capture and alternating replay order")
@@ -88,6 +94,7 @@ def main(description, restore_dense=None, profile=None, *, prepare_new=None, sta
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    horizon = args.horizon
     args.out.mkdir(parents=True, exist_ok=False)
     # These comparisons swap kernels after loading. Pre-captured buckets
     # would replay the original kernels on both sides of the comparison.

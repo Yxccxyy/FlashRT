@@ -41,6 +41,8 @@
 
 ## 复现
 
+`paired.py` 对比分离和 Mega，`paired_builds.py --old-library PATH` 对比两个 Mega 构建（见[构建对照](reuse/README.md#复现)）。两者均可传 `--horizon 10` 运行当前主测配置，省略时仍用 50，便于复现上表。每次对照的两条路径使用相同动作长度、噪声和 10 轮去噪。检查两种起始顺序的 `summary.json`，其中 `horizon` 记录动作长度，`saved_ms.p50` 是逐帧节省时间的中位数。两种动作长度应分别对照。
+
 在仓库根目录加载 CANN 环境，按[基线说明](../README.md)设置设备、权重和数据路径。每次换库需重启推理进程并重新捕获图。若指定了 `FLASHRT_NPU_LIBRARY_950`，确认它指向本次构建的库。
 
 ```bash
@@ -49,7 +51,7 @@ FLASHRT_NPU_GEMMA_MEGA=1 bash scripts/npu/build_950.sh
 D=benchmarks/pi05_950
 R=$(mktemp -d)
 python "$D/gemma_block/check.py" --all
-args=(--checkpoint "$FLASH_RT_PI05_CKPT" --data "$D/runtime/data")
+args=(--horizon 10 --checkpoint "$FLASH_RT_PI05_CKPT" --data "$D/runtime/data")
 python "$D/gemma_block/paired.py" "${args[@]}" --out "$R/pair"
 python "$D/gemma_block/paired.py" "${args[@]}" --out "$R/reverse" --new-first
 

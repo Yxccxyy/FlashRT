@@ -61,7 +61,7 @@ def main():
         return paired_replay.profile_pair(out, *inputs, report)
 
     paired_replay.main(__doc__, profile=profile, keep_action_qkv=True, keep_action_out=True,
-                       keep_prefill=True, compare_latest=configure, argv=replay_args)
+                       keep_prefill=True, compare_latest=configure, argv=replay_args, horizon=None)
 
 
 if __name__ == "__main__":

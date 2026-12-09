@@ -61,6 +61,8 @@ class _CapturedRunner:
             if fixed_prompt:
                 # The graph owns this address. Both FA stages read its current
                 # value on device, including during warmup before the first prompt.
+                # Initial masks and rotary positions also describe a full bucket.
+                self._active_lang_len = lang_len
                 self.valid_prefix = torch.full((), plen, dtype=torch.int32, device="npu")
             if paged_attention and not fixed_prompt:
                 from .attention import (PagedDecoderAttention, TransposedDecoderAttention,
@@ -184,18 +186,24 @@ class _CapturedRunner:
         if not 0 < length <= self.lang_len:
             raise ValueError("fixed prompt must be nonempty and fit its bucket")
         self.lang[:length].copy_(embeds)
-        self.lang[length:].zero_()
+        if length < self.lang_len:
+            self.lang[length:].zero_()
+        # Embeddings depend on token IDs. Only the layout depends on length.
+        previous = self._active_lang_len
+        if length == previous:
+            return
         plen = self.prefix_len
         vision_rows = plen - self.lang_len
         valid = vision_rows + length
         self.valid_prefix.fill_(valid)
+        start = vision_rows + min(previous, length)
+        stop = vision_rows + max(previous, length)
         for mask in (self.encoder_mask, self.decoder_mask):
-            if mask is None:
-                continue
-            mask[..., vision_rows:valid].fill_(False)
-            mask[..., valid:plen].fill_(True)
+            if mask is not None:
+                mask[..., start:stop].fill_(length < previous)
         for table, source in zip((self.cos_t, self.sin_t), self.prompt_rope):
             table[plen:].copy_(source[length:length + self.chunk])
+        self._active_lang_len = length
 
     def _run(self):
         patch_tokens = None
