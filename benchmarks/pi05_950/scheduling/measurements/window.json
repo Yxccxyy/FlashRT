@@ -1,0 +1,189 @@
+{
+  "coalesce_ms": 0.3,
+  "card": "6",
+  "frames": 214,
+  "horizon": 10,
+  "steps": 10,
+  "seed": 19,
+  "mode": "fixed",
+  "mega": true,
+  "capacity": 160,
+  "library_sha256": "3e6ae4163ddd72eba2589d8ce8523e7f34e178521142677d1571fb577b99a6eb",
+  "costs_ms": {
+    "1": 15.100250001624227,
+    "2": 27.472660023905338,
+    "3": 38.51084999162704,
+    "4": 49.57409003367648,
+    "5": 60.65717999404296
+  },
+  "runs": [
+    {
+      "clients": 4,
+      "first": "fcfs",
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 66.23417340237812,
+        "latency_ms": {
+          "p50": 60.364295000908896,
+          "p95": 60.63816397509072
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 80.88444311438866,
+        "latency_ms": {
+          "p50": 49.34466499253176,
+          "p95": 49.67004951322451
+        },
+        "batch_counts": {
+          "2": 1,
+          "4": 53
+        }
+      },
+      "bitwise_equal": true
+    },
+    {
+      "clients": 4,
+      "first": "grouped",
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 80.97498850503192,
+        "latency_ms": {
+          "p50": 49.30388499633409,
+          "p95": 49.55525799305178
+        },
+        "batch_counts": {
+          "2": 1,
+          "4": 53
+        }
+      },
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 66.23231924397119,
+        "latency_ms": {
+          "p50": 60.341184987919405,
+          "p95": 60.640710522420704
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "bitwise_equal": true
+    },
+    {
+      "clients": 5,
+      "first": "fcfs",
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 66.2203585723973,
+        "latency_ms": {
+          "p50": 75.42777498019859,
+          "p95": 75.94565350445919
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 83.32716296882961,
+        "latency_ms": {
+          "p50": 59.94850001297891,
+          "p95": 60.24934999877587
+        },
+        "batch_counts": {
+          "4": 1,
+          "5": 42
+        }
+      },
+      "bitwise_equal": true
+    },
+    {
+      "clients": 5,
+      "first": "grouped",
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 83.14211973241173,
+        "latency_ms": {
+          "p50": 60.108554986072704,
+          "p95": 60.43192401411943
+        },
+        "batch_counts": {
+          "4": 1,
+          "5": 42
+        }
+      },
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 66.3196101549508,
+        "latency_ms": {
+          "p50": 75.33850002801046,
+          "p95": 75.67162599298172
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "bitwise_equal": true
+    },
+    {
+      "clients": 8,
+      "first": "fcfs",
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 66.24759019052834,
+        "latency_ms": {
+          "p50": 120.70651998510584,
+          "p95": 121.0162730421871
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 81.47299954835225,
+        "latency_ms": {
+          "p50": 98.01185500691645,
+          "p95": 98.67090953048319
+        },
+        "batch_counts": {
+          "2": 1,
+          "4": 53
+        }
+      },
+      "bitwise_equal": true
+    },
+    {
+      "clients": 8,
+      "first": "grouped",
+      "grouped": {
+        "requests": 214,
+        "throughput_rps": 81.34581558196442,
+        "latency_ms": {
+          "p50": 98.13713500625454,
+          "p95": 98.6477134982124
+        },
+        "batch_counts": {
+          "2": 1,
+          "4": 53
+        }
+      },
+      "fcfs": {
+        "requests": 214,
+        "throughput_rps": 65.69697179070435,
+        "latency_ms": {
+          "p50": 121.47832498885691,
+          "p95": 124.99272853019647
+        },
+        "batch_counts": {
+          "1": 214
+        }
+      },
+      "bitwise_equal": true
+    }
+  ]
+}

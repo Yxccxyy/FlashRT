@@ -172,17 +172,29 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="Prior output directory for bitwise checks")
-    parser.add_argument("--policy", default="fcfs", choices=("fcfs", "edf"))
+    parser.add_argument("--policy", default="fcfs", choices=("fcfs", "edf", "grouped"))
     parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     pipe, frames = load(args)
     select, run = (edf if args.policy == "edf" else fcfs), None
+    if args.policy == "grouped":
+        from flash_rt.npu.models.pi05.scheduler import Pi05Scheduler
+        import torch
+        before = torch.npu.memory_allocated()
+        start = perf_counter()
+        scheduler = Pi05Scheduler(pipe, capacity=160)
+        setup_s = perf_counter() - start
+        extra_mib = (torch.npu.memory_allocated() - before) / 2**20
+        select, run = scheduler.select, scheduler.run
     lib = Path(pipe._prefix_projection.library._name)
     summary = dict(policy=args.policy, card=os.getenv("ASCEND_RT_VISIBLE_DEVICES"), frames=len(frames),
                    horizon=10, steps=10, seed=19, mega=True, mode="fixed",
                    library_sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
                    reference=str(args.reference) if args.reference else None, cases={})
+    if args.policy == "grouped":
+        summary.update(capacity=160, scheduler_setup_s=setup_s, extra_allocated_mib=extra_mib,
+                       costs_ms=dict(scheduler.costs_ms))
     print("loaded", summary, flush=True)
     for i, frame in enumerate(frames):
         infer(pipe, Request(i, 0., 0., *frame))

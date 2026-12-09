@@ -1,7 +1,18 @@
-"""Run explicit request groups on one fused 950DT Pi0.5 frontend."""
+"""Single-owner scheduling for the fused 950DT Pi0.5 frontend.
+
+The caller owns the arrival queue. Pass a snapshot of ready requests to
+select(), run the returned batch, then deliver its results in the same order.
+Deadlines and now_ms use the same clock. The optional queue can briefly group
+near-simultaneous arrivals without deadlines.
+"""
 from collections.abc import Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass
+from math import inf, isfinite
+from numbers import Real
+from queue import Full
 from statistics import median
+from threading import Condition
 from time import perf_counter
 
 import numpy as np
@@ -19,6 +30,39 @@ class Pi05Request:
     obs: dict
     noise: np.ndarray | None = None
     deadline_ms: float | None = None
+
+
+def _deadline(request):
+    return inf if request.deadline_ms is None else request.deadline_ms
+
+
+def choose_batch(ready, now_ms, costs_ms):
+    """Plan a bounded EDF prefix, minimizing misses then completion time.
+
+    Only dispatch the first group. Replan at each completion so new arrivals
+    can change the next group. Ties prefer a larger first dispatch.
+    """
+    if not ready:
+        return []
+    ordered = sorted(ready, key=_deadline)[:2 * max(costs_ms)]
+    # For a fixed prefix and miss count, an earlier finish dominates every
+    # later one: the remaining requests and their deadlines are identical.
+    plans = [{} for _ in range(len(ordered) + 1)]
+    plans[0][0] = (now_ms, 0)
+    for i, choices in enumerate(plans[:-1]):
+        for size, cost in costs_ms.items():
+            end = i + size
+            if end > len(ordered):
+                continue
+            for misses, (start, first) in choices.items():
+                finish = start + cost
+                late = misses + sum(finish > _deadline(r) for r in ordered[i:end])
+                candidate = (finish, first or -size)
+                if late not in plans[end] or candidate < plans[end][late]:
+                    plans[end][late] = candidate
+    _, negative_size = plans[-1][min(plans[-1])]
+    size = -negative_size
+    return ordered[:size]
 
 
 def _capture(slots, weights):
@@ -90,6 +134,9 @@ class Pi05Scheduler:
                 samples.append((perf_counter() - start) * 1000)
             self.costs_ms[size] = median(samples) + host_margin_ms * size
 
+    def select(self, ready, now_ms):
+        return choose_batch(ready, now_ms, self.costs_ms)
+
     def run(self, batch):
         """Return independent raw_actions and actions arrays for every request."""
         if not batch:
@@ -120,3 +167,102 @@ class Pi05Scheduler:
         torch.npu.current_stream().synchronize()
         self.graphs[len(batch)].execute()
         return [self.pipe._native_result(slot) for slot in slots]
+
+
+@dataclass(eq=False)
+class _Pending:
+    request: Pi05Request
+    future: Future
+    submitted: float
+    deadline_ms: float | None
+
+
+class Pi05Queue:
+    """Concurrent producers, one NPU owner calling dispatch_once().
+
+    Deadlines are absolute perf_counter() milliseconds. Keep request buffers
+    unchanged until the future completes. By default dispatch never waits to
+    fill a batch. A positive coalesce_ms bounds the optional wait from the
+    first submission. Any request with a deadline ends this wait.
+    """
+
+    def __init__(self, scheduler, *, max_pending=128, coalesce_ms=0.0):
+        if max_pending < 1:
+            raise ValueError("max_pending must be positive")
+        if not 0 <= coalesce_ms < inf:
+            raise ValueError("coalesce_ms must be finite and nonnegative")
+        self._window = coalesce_ms / 1000
+        self.scheduler = scheduler
+        self.max_pending = max_pending
+        self._ready = []
+        self._changed = Condition()
+
+    def _discard_cancelled(self):
+        # Acknowledge cancellation to concurrent.futures.wait/as_completed.
+        for p in self._ready.copy():
+            if p.future.cancelled():
+                p.future.set_running_or_notify_cancel()
+                self._ready.remove(p)
+
+    def submit(self, request):
+        # Snapshot scheduling metadata before admission. A malformed deadline
+        # must never prevent other producers' requests from being selected.
+        deadline = request.deadline_ms
+        if deadline is not None:
+            if not isinstance(deadline, Real) or not isfinite(deadline):
+                raise ValueError("deadline_ms must be a finite timestamp or None")
+            deadline = float(deadline)
+        with self._changed:
+            self._discard_cancelled()
+            if len(self._ready) >= self.max_pending:
+                raise Full("Pi0.5 request queue is full")
+            pending = _Pending(request, Future(), perf_counter(), deadline)
+            self._ready.append(pending)
+            self._changed.notify()
+            return pending.future
+
+    def dispatch_once(self, timeout=None):
+        """Run at most one batch. Return the number served, or zero on idle."""
+        with self._changed:
+            if not self._changed.wait_for(lambda: self._ready, timeout):
+                return 0
+            self._discard_cancelled()
+            if self._window and self._ready:
+                limit = min(self.max_pending, max(self.scheduler.costs_ms))
+                remaining = self._ready[0].submitted + self._window - perf_counter()
+                if remaining > 0:
+                    self._changed.wait_for(
+                        lambda: len(self._ready) >= limit or any(
+                            p.deadline_ms is not None for p in self._ready),
+                        timeout=remaining)
+                    self._discard_cancelled()
+            selected = self.scheduler.select(self._ready, perf_counter() * 1000)
+            for p in selected:
+                self._ready.remove(p)
+            active = [p for p in selected if p.future.set_running_or_notify_cancel()]
+        if not active:
+            return 0
+        if len(active) != len(selected):
+            # A cancellation race can leave an uncaptured group size.
+            for p in active:
+                self._deliver([p])
+        else:
+            self._deliver(active)
+        return len(active)
+
+    def _deliver(self, active):
+        try:
+            outputs = self.scheduler.run([p.request for p in active])
+            if len(outputs) != len(active):
+                raise RuntimeError("scheduler returned the wrong number of outputs")
+        except Exception as exc:
+            if isinstance(exc, _InvalidRequest) and len(active) > 1:
+                # Isolate bad inputs. Never retry a failed device execution.
+                for p in active:
+                    self._deliver([p])
+                return
+            for p in active:
+                p.future.set_exception(exc)
+        else:
+            for p, output in zip(active, outputs):
+                p.future.set_result(output)

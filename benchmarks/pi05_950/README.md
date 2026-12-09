@@ -2,6 +2,8 @@
 
 **当前主测为 [M=10 动作专家](m10/README.md)**。单卡 950DT，双相机，BF16，每次预测 10 个动作，去噪 10 轮。两个 10 分别由 `action_horizon` 和 `num_steps` 控制。主测脚本 `measure.py` 和 `fixed_prompt/check.py` 默认使用 M=10。复现下方历史 M=50 结果请传 `--horizon 50`。
 
+[多请求调度与并发实测](scheduling/README.md)比较串行、按截止时间排序和动作专家组批，包含 12 种到达负载与多线程对照。
+
 [固定文本分桶与自研 Attention](fixed_prompt/README.md)记录了分离和 Mega 两种构建下的精度、捕图和回放耗时。
 
 [Gemma 单层并行与权重复用](gemma_block/reuse/README.md)包含最新的整图、逐核和分项实测。

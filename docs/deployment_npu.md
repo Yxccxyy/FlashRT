@@ -299,6 +299,53 @@ returning independent NumPy output arrays. Graph construction and tensor
 allocation occur during setup. Replay retains its graph dependencies and
 pinned buffers even if the builder is released.
 
+## Serving concurrent Pi0.5 requests on 950DT
+
+The opt-in [Pi0.5 scheduler](../flash_rt/npu/models/pi05/scheduler.py) accepts
+independent state-conditioned observations. Use two cameras, BF16, ten actions,
+`FLASHRT_NPU_FUSED_OPS=1` and `FLASHRT_PI05_STATE_PROMPT_MODE=fixed` when
+loading the model. The [measurements and reproduction steps](../benchmarks/pi05_950/scheduling/README.md)
+use ten denoising steps and a Mega build. Existing synchronous callers can
+continue to use `predict`. The scheduler has its own request API.
+
+```python
+from time import perf_counter
+from flash_rt.npu.models.pi05.scheduler import Pi05Queue, Pi05Request, Pi05Scheduler
+
+# On the NPU owner thread, after loading the model.
+scheduler = Pi05Scheduler(model.pipeline, capacity=192)
+queue = Pi05Queue(scheduler, max_pending=128)
+
+# Each producer can submit independently. Keep the input arrays alive and
+# unchanged until its future completes. State is already normalized.
+future = queue.submit(Pi05Request(
+    prompt=instruction, state=state, obs={"images": [front_rgb, wrist_rgb]},
+    deadline_ms=perf_counter() * 1000 + 100,
+))
+
+# In a service, run this repeatedly on the NPU owner while producers submit.
+queue.dispatch_once(timeout=0.1)
+actions = future.result()["actions"]
+```
+
+Only one thread may dispatch on a scheduler. Its graphs share writable slots.
+The owner waits for work when idle and dispatches immediately when work is
+available by default. For near-synchronous clients, pass `coalesce_ms=0.3`
+to `Pi05Queue` to allow up to 0.3 ms from the oldest pending submission for
+more work to arrive. A full group or any explicit deadline ends the wait early.
+A full waiting queue raises `queue.Full`. A queued future can be
+cancelled before dispatch. A missed deadline does not discard the request.
+Deadlines are optional absolute times on the local `perf_counter` clock.
+The result includes independent `actions` and `raw_actions` arrays.
+
+The scheduler captures sizes 1 through 5 at startup. Pass `sizes=(2, 4)`, for
+example, to retain only 1, 2 and 4. Choose a common text capacity from 144, 160,
+176 and 192. Oversized requests fail explicitly. Startup measurements estimate
+each group's host-synchronized replay time. The default adds 0.4 ms per request
+for input preparation. Tune `host_margin_ms` for the deployment. These estimates
+guide dispatch and do not guarantee deadlines. Applications with their own
+arrival queues can call `select(ready, now_ms)` and `run(batch)` directly.
+
 ## Validation and measurement scope
 
 Use an independent official full-model reference and disjoint calibration
